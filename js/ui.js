@@ -122,10 +122,24 @@ function syncDockHeightVar() {
   }
 }
 
+function getViewSize() {
+  return {
+    vw: canvasEl._cssWidth || canvasEl.width,
+    vh: canvasEl._cssHeight || canvasEl.height
+  };
+}
+
 function resizeViewportCanvas() {
   const rect = viewportEl.getBoundingClientRect();
-  canvasEl.width = Math.max(100, Math.floor(rect.width));
-  canvasEl.height = Math.max(100, Math.floor(rect.height));
+  const dpr = Math.min(window.devicePixelRatio || 1, 3);
+  const cssW = Math.max(100, Math.floor(rect.width));
+  const cssH = Math.max(100, Math.floor(rect.height));
+  canvasEl._cssWidth = cssW;
+  canvasEl._cssHeight = cssH;
+  canvasEl._dpr = dpr;
+  canvasEl.width = Math.round(cssW * dpr);
+  canvasEl.height = Math.round(cssH * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   needsRender = true;
 }
 
@@ -155,8 +169,8 @@ export function fitDocumentToViewport() {
   const obs = getMobileBottomObstruction();
   const padX = isMobileView() ? 24 : 72;
   const padY = isMobileView() ? 36 : 72;
-  const availW = Math.max(80, canvasEl.width - padX);
-  const availH = Math.max(80, canvasEl.height - obs - padY);
+  const availW = Math.max(80, getViewSize().vw - padX);
+  const availH = Math.max(80, getViewSize().vh - obs - padY);
 
   const zx = availW / store.doc.width;
   const zy = availH / store.doc.height;
@@ -239,10 +253,15 @@ export function loadImageFile(file, asNewLayer = false) {
   reader.onload = (ev) => {
     const img = new Image();
     img.onload = () => {
+      const iw = img.naturalWidth || img.width;
+      const ih = img.naturalHeight || img.height;
       const c = document.createElement('canvas');
-      c.width = img.width;
-      c.height = img.height;
-      c.getContext('2d').drawImage(img, 0, 0);
+      c.width = iw;
+      c.height = ih;
+      const cCtx = c.getContext('2d');
+      cCtx.imageSmoothingEnabled = true;
+      cCtx.imageSmoothingQuality = 'high';
+      cCtx.drawImage(img, 0, 0, iw, ih);
 
       if (!asNewLayer) {
         store.doc.width = img.width;
@@ -442,9 +461,9 @@ function bindHeaderEvents() {
 function setZoom(newZoom, anchorScreen = null) {
   const clamped = Math.max(0.05, Math.min(8, newZoom));
   if (anchorScreen) {
-    const before = screenToDoc(anchorScreen.x, anchorScreen.y, canvasEl.width, canvasEl.height);
+    const before = screenToDoc(anchorScreen.x, anchorScreen.y, getViewSize().vw, getViewSize().vh);
     store.viewport.zoom = clamped;
-    const after = docToScreen(before.x, before.y, canvasEl.width, canvasEl.height);
+    const after = docToScreen(before.x, before.y, getViewSize().vw, getViewSize().vh);
     store.viewport.panX += anchorScreen.x - after.x;
     store.viewport.panY += anchorScreen.y - after.y;
   } else {
@@ -565,7 +584,7 @@ function bindViewportEvents() {
       return;
     }
 
-    const docPt = screenToDoc(sx, sy, canvasEl.width, canvasEl.height);
+    const docPt = screenToDoc(sx, sy, getViewSize().vw, getViewSize().vh);
 
     // Spacebar or Middle-Click Pan
     if (e.button === 1 || store.viewport.spacePressed) {
@@ -589,8 +608,8 @@ function bindViewportEvents() {
     if (store.activeTool === 'crop' && store.cropBox) {
       const c = store.cropBox;
       const hitR = isTouch ? 24 : 16;
-      const tl = docToScreen(c.x, c.y, canvasEl.width, canvasEl.height);
-      const br = docToScreen(c.x + c.w, c.y + c.h, canvasEl.width, canvasEl.height);
+      const tl = docToScreen(c.x, c.y, getViewSize().vw, getViewSize().vh);
+      const br = docToScreen(c.x + c.w, c.y + c.h, getViewSize().vw, getViewSize().vh);
       const corners = [
         { name: 'tl', x: tl.x, y: tl.y },
         { name: 'tr', x: br.x, y: tl.y },
@@ -615,7 +634,7 @@ function bindViewportEvents() {
 
     // Clone Stamp Crosshair Target vs Brush
     if (store.activeTool === 'clone') {
-      const srcScreen = docToScreen(store.clone.sourceDoc.x, store.clone.sourceDoc.y, canvasEl.width, canvasEl.height);
+      const srcScreen = docToScreen(store.clone.sourceDoc.x, store.clone.sourceDoc.y, getViewSize().vw, getViewSize().vh);
       const hitR = isTouch ? 28 : 20;
       if (!e.altKey && Math.hypot(sx - srcScreen.x, sy - srcScreen.y) <= hitR) {
         pointerMode = 'cloneTarget';
@@ -637,7 +656,7 @@ function bindViewportEvents() {
     if (store.activeTool === 'blur' && store.selectiveBlur.mode === 'tiltshift' && store.doc.tiltShift.enabled) {
       const ts = store.doc.tiltShift;
       const hitR = isTouch ? 26 : 18;
-      const center = docToScreen(ts.x, ts.y, canvasEl.width, canvasEl.height);
+      const center = docToScreen(ts.x, ts.y, getViewSize().vw, getViewSize().vh);
       const rEdge = { x: center.x + ts.radius * store.viewport.zoom, y: center.y };
       if (Math.hypot(sx - rEdge.x, sy - rEdge.y) <= hitR) {
         pointerMode = 'tiltShift';
@@ -687,13 +706,13 @@ function bindViewportEvents() {
     // Select / Move / Resize / Rotate + Double-Tap Text Edit
     if (['select', 'text', 'shapes'].includes(store.activeTool)) {
       let active = getActiveLayer();
-      let handle = active ? getTransformHandleAt(sx, sy, active, canvasEl.width, canvasEl.height, isTouch) : null;
+      let handle = active ? getTransformHandleAt(sx, sy, active, getViewSize().vw, getViewSize().vh, isTouch) : null;
 
       if (!handle) {
         for (let i = store.layers.length - 1; i >= 0; i--) {
           const l = store.layers[i];
           if (!l.visible) continue;
-          const h = getTransformHandleAt(sx, sy, l, canvasEl.width, canvasEl.height, isTouch);
+          const h = getTransformHandleAt(sx, sy, l, getViewSize().vw, getViewSize().vh, isTouch);
           if (h) {
             store.activeLayerId = l.id;
             active = l;
@@ -753,7 +772,7 @@ function bindViewportEvents() {
 
     if (pointerMode === 'pinch') return;
 
-    const docPt = screenToDoc(sx, sy, canvasEl.width, canvasEl.height);
+    const docPt = screenToDoc(sx, sy, getViewSize().vw, getViewSize().vh);
     store.viewport.cursorDoc = docPt;
 
     if (pointerMode === 'pan' && lastPan) {

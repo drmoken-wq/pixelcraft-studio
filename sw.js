@@ -1,5 +1,5 @@
-const CACHE_NAME = 'pixelcraft-studio-v3';
-const RUNTIME_CACHE = 'pixelcraft-runtime-v3';
+const CACHE_NAME = 'pixelcraft-studio-v4';
+const RUNTIME_CACHE = 'pixelcraft-runtime-v4';
 const RUNTIME_HOSTS = ['fonts.googleapis.com', 'fonts.gstatic.com', 'unpkg.com'];
 const ASSETS = [
   './',
@@ -39,6 +39,7 @@ self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
   const url = new URL(event.request.url);
 
+  // Stale-while-revalidate for external fonts & icons
   if (RUNTIME_HOSTS.includes(url.hostname)) {
     event.respondWith(
       caches.open(RUNTIME_CACHE).then((cache) =>
@@ -52,6 +53,22 @@ self.addEventListener('fetch', (event) => {
           return cached || networkFetch;
         })
       )
+    );
+    return;
+  }
+
+  // Network-first with cache fallback for same-origin app files (updates immediately on Vercel deploy, works offline)
+  if (url.origin === self.location.origin) {
+    event.respondWith(
+      fetch(event.request)
+        .then((res) => {
+          if (res && res.ok) {
+            const copy = res.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+          }
+          return res;
+        })
+        .catch(() => caches.match(event.request))
     );
     return;
   }

@@ -10,10 +10,10 @@ document.addEventListener('DOMContentLoaded', () => {
   initUI();
   emit('stateChange');
 
-  // Register Service Worker for offline PWA support
+  // Register Service Worker & check for fresh updates on launch
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('./sw.js').catch(() => {
-      // Service worker registration skipped on non-HTTPS local file origins
-    });
+    navigator.serviceWorker.register('./sw.js')
+      .then((reg) => reg.update().catch(() => {}))
+      .catch(() => {});
   }
 });

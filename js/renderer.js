@@ -223,6 +223,8 @@ function renderSmartFitBackground(ctx, docW, docH) {
 
 export function drawSingleLayer(targetCtx, layer) {
   targetCtx.save();
+  targetCtx.imageSmoothingEnabled = true;
+  targetCtx.imageSmoothingQuality = 'high';
   targetCtx.globalAlpha = layer.opacity;
   targetCtx.globalCompositeOperation = layer.blendMode;
   targetCtx.translate(layer.x, layer.y);
@@ -323,8 +325,12 @@ const docBuffer = document.createElement('canvas');
 const docBufferCtx = docBuffer.getContext('2d');
 
 export function renderViewport(ctx, canvasEl) {
-  const vw = canvasEl.width;
-  const vh = canvasEl.height;
+  const dpr = canvasEl._dpr || Math.min(window.devicePixelRatio || 1, 3);
+  const vw = canvasEl._cssWidth || (canvasEl.width / dpr);
+  const vh = canvasEl._cssHeight || (canvasEl.height / dpr);
+
+  ctx.save();
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, vw, vh);
 
   const { zoom, panX, panY, isComparing } = store.viewport;
@@ -334,10 +340,13 @@ export function renderViewport(ctx, canvasEl) {
   // Before / After Hold-to-Compare Mode
   if (isComparing && store.originalSnapshot) {
     const orig = store.originalSnapshot;
-    const fitScale = Math.min((vw - 60) / orig.width, (vh - 60) / orig.height);
+    const fitScale = Math.min((vw - 40) / orig.width, (vh - 40) / orig.height);
     const dw = orig.width * fitScale;
     const dh = orig.height * fitScale;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(orig, (vw - dw) / 2, (vh - dh) / 2, dw, dh);
+    ctx.restore();
     return;
   }
 
@@ -374,8 +383,9 @@ export function renderViewport(ctx, canvasEl) {
     }
   }
 
-  // 2. Draw Composited Document
+  // 2. Draw Composited Document (Sharp HiDPI Downsampling)
   ctx.imageSmoothingEnabled = zoom < 2;
+  ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(docBuffer, originX, originY, scaledW, scaledH);
   ctx.restore();
 
@@ -515,6 +525,8 @@ export function renderViewport(ctx, canvasEl) {
       ctx.restore();
     }
   }
+
+  ctx.restore();
 }
 
 function drawTransformBox(ctx, layer, vw, vh) {
