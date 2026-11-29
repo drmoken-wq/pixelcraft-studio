@@ -1,10 +1,13 @@
-const CACHE_NAME = 'pixelcraft-studio-v1';
+const CACHE_NAME = 'pixelcraft-studio-v2';
 const ASSETS = [
   './',
   './index.html',
   './styles.css',
   './manifest.json',
   './app.js',
+  './icons/icon-192.png',
+  './icons/icon-512.png',
+  './icons/icon-maskable-512.png',
   './js/state.js',
   './js/filters.js',
   './js/renderer.js',
