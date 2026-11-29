@@ -1,0 +1,8 @@
+[{
+      "relation": ["delegate_permission/common.handle_all_urls"],
+      "target": {
+        "namespace": "android_app",
+        "package_name": "app.vercel.pixelcraft_studio_neon.twa",
+        "sha256_cert_fingerprints": ["A7:4C:79:BC:9A:13:7E:BD:00:12:AE:D0:53:BF:8C:65:CC:B3:DE:9E:FE:BD:13:40:3F:84:FF:72:91:68:24:D7"]
+      }
+    }]
