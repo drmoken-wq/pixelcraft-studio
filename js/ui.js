@@ -18,7 +18,7 @@ import {
 import {
   AVAILABLE_FONTS, addTextLayer, generateClassicMeme,
   generateModernCaptionHeader, buildTwoImageCollage, addShapeLayer,
-  applyCanvasAspectRatio, initCropBox, applyCropBox, resizeDocument
+  applyCanvasAspectRatio, canCropActiveLayer, initCropBox, applyCropBox, resizeDocument
 } from './tools-meme.js';
 
 const TOOLS = [
@@ -86,6 +86,9 @@ export function initUI() {
 
   on('render', () => { needsRender = true; });
   on('stateChange', () => {
+    if (store.activeTool === 'crop' && store.cropBox?.target === 'layer' && store.cropBox.layerId !== store.activeLayerId) {
+      initCropBox('layer');
+    }
     renderLayersPanel();
     renderContextualPanel();
     updateHeaderUI();
@@ -1327,8 +1330,20 @@ function renderContextualPanel() {
   }
 
   else if (tool === 'crop') {
+    if (!store.cropBox) initCropBox();
+    const cropTarget = store.cropBox?.target || 'canvas';
+    const layerEligible = canCropActiveLayer();
     const rotDeg = active ? Math.round((active.rotation * 180) / Math.PI) : 0;
     container.innerHTML = `
+      <div class="grid grid-cols-2 gap-1.5 bg-studio-bg p-1 rounded-xl border border-studio-border">
+        <button id="btnCropTargetLayer" ${!layerEligible ? 'disabled' : ''} class="py-1.5 rounded-lg text-[11px] font-semibold transition disabled:opacity-35 ${cropTarget === 'layer' ? 'bg-studio-pink text-white shadow' : 'text-gray-300 hover:bg-studio-hover'}">
+          Active Layer (Overlay)
+        </button>
+        <button id="btnCropTargetCanvas" class="py-1.5 rounded-lg text-[11px] font-semibold transition ${cropTarget === 'canvas' ? 'bg-studio-accent text-white shadow' : 'text-gray-300 hover:bg-studio-hover'}">
+          Full Canvas
+        </button>
+      </div>
+
       <div class="pill-strip">
         ${[
           { l: 'Free', a: null }, { l: '1:1', a: 1 }, { l: '4:5', a: 0.8 },
@@ -1339,7 +1354,7 @@ function renderContextualPanel() {
       </div>
 
       <div class="flex gap-2">
-        <button id="btnApplyCrop" class="flex-1 py-2 rounded-xl bg-studio-accent text-white font-semibold">Apply Crop</button>
+        <button id="btnApplyCrop" class="flex-1 py-2 rounded-xl bg-studio-accent text-white font-semibold">${cropTarget === 'layer' ? 'Crop Overlay Layer' : 'Crop Full Canvas'}</button>
         <button id="btnCancelCrop" class="px-3 py-2 rounded-xl bg-studio-bg border border-studio-border">Cancel</button>
       </div>
 
@@ -1362,6 +1377,17 @@ function renderContextualPanel() {
         </label>
       </div>
     `;
+
+    document.getElementById('btnCropTargetLayer')?.addEventListener('click', () => {
+      initCropBox('layer');
+      renderContextualPanel();
+      needsRender = true;
+    });
+    document.getElementById('btnCropTargetCanvas')?.addEventListener('click', () => {
+      initCropBox('canvas');
+      renderContextualPanel();
+      needsRender = true;
+    });
 
     container.querySelectorAll('.crop-aspect-btn').forEach((b) => {
       b.addEventListener('click', () => {
@@ -1886,52 +1912,87 @@ function bindExportModal() {
 // ============================================================================
 // KEYBOARD SHORTCUTS
 // ============================================================================
+function isTypingTarget(el) {
+  if (!el) return false;
+  const tag = el.tagName;
+  if (tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable) return true;
+  if (tag === 'INPUT') {
+    const t = (el.type || 'text').toLowerCase();
+    return !['range', 'checkbox', 'radio', 'button', 'color', 'file'].includes(t);
+  }
+  return false;
+}
+
 function bindKeyboardShortcuts() {
   window.addEventListener('keydown', (e) => {
-    if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
+    if (isTypingTarget(document.activeElement) || isTypingTarget(e.target)) return;
 
-    if (e.code === 'Space') {
+    const code = e.code;
+    const mod = e.ctrlKey || e.metaKey;
+
+    if (code === 'Space') {
       e.preventDefault();
       store.viewport.spacePressed = true;
       canvasEl.style.cursor = 'grab';
       return;
     }
 
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+    // Undo / Redo (Works on both English & Arabic keyboard layouts via e.code)
+    if (mod && code === 'KeyZ') {
       e.preventDefault();
-      if (e.shiftKey) redo(); else undo();
+      if (e.shiftKey) {
+        if (redo()) showToast('Redo');
+      } else {
+        if (undo()) showToast('Undo');
+      }
       return;
     }
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
+    if (mod && code === 'KeyY') {
       e.preventDefault();
-      redo();
+      if (redo()) showToast('Redo');
+      return;
+    }
+    if (mod && code === 'KeyD') {
+      e.preventDefault();
+      if (store.activeLayerId) {
+        duplicateLayer(store.activeLayerId);
+        showToast('Duplicated Layer');
+      }
+      return;
+    }
+    if (mod && (code === 'Digit0' || code === 'Numpad0')) {
+      e.preventDefault();
+      fitDocumentToViewport();
       return;
     }
 
-    const key = e.key.toLowerCase();
-    if (key === 'v') selectTool('select', false);
-    else if (key === 'b') selectTool('draw', false);
-    else if (key === 's') selectTool('clone', false);
-    else if (key === 'e') selectTool('cutout', false);
-    else if (key === 't') selectTool('text', false);
-    else if (key === 'c') selectTool('crop', false);
-    else if (key === '[' || key === ']') {
-      const delta = key === ']' ? 8 : -8;
+    if (mod || e.altKey) return;
+
+    if (code === 'KeyV') selectTool('select', false);
+    else if (code === 'KeyB') selectTool('draw', false);
+    else if (code === 'KeyS') selectTool('clone', false);
+    else if (code === 'KeyE') selectTool('cutout', false);
+    else if (code === 'KeyT') selectTool('text', false);
+    else if (code === 'KeyC') selectTool('crop', false);
+    else if (code === 'Escape') {
+      if (store.activeTool === 'crop') selectTool('select', false);
+    } else if (code === 'BracketLeft' || code === 'BracketRight') {
+      const delta = code === 'BracketRight' ? 8 : -8;
       store.brush.size = Math.max(4, Math.min(240, store.brush.size + delta));
       store.clone.size = Math.max(4, Math.min(240, store.clone.size + delta));
       store.cutout.size = Math.max(4, Math.min(240, store.cutout.size + delta));
       store.liquify.size = Math.max(12, Math.min(280, store.liquify.size + delta));
       renderContextualPanel();
       needsRender = true;
-    } else if (e.key === 'Delete' || e.key === 'Backspace') {
+    } else if (code === 'Delete' || code === 'Backspace') {
       if (store.activeLayerId) deleteLayer(store.activeLayerId);
     }
-  });
+  }, true);
 
   window.addEventListener('keyup', (e) => {
     if (e.code === 'Space') {
       store.viewport.spacePressed = false;
       canvasEl.style.cursor = 'default';
     }
-  });
+  }, true);
 }

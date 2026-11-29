@@ -1,4 +1,4 @@
-import { store, createLayer, pushHistory, emit, cloneCanvas } from './state.js';
+import { store, getActiveLayer, createLayer, pushHistory, emit, cloneCanvas, docToLayerLocal } from './state.js';
 
 export const AVAILABLE_FONTS = [
   { label: 'Impact (Classic Meme)', value: 'Impact' },
@@ -244,21 +244,123 @@ export function applyCanvasAspectRatio(newW, newH) {
   emit('render');
 }
 
-// Crop & Resize Execution
-export function initCropBox() {
-  store.cropBox = {
-    x: Math.round(store.doc.width * 0.1),
-    y: Math.round(store.doc.height * 0.1),
-    w: Math.round(store.doc.width * 0.8),
-    h: Math.round(store.doc.height * 0.8),
-    aspect: null
-  };
+// Crop & Resize Execution (Supports both 'layer' Overlay Crop and 'canvas' Full Crop)
+export function canCropActiveLayer() {
+  const active = getActiveLayer();
+  return !!(active && !active.locked && (active.type === 'image' || active.type === 'paint') && active.sourceCanvas);
+}
+
+export function initCropBox(target = null) {
+  const active = getActiveLayer();
+  const layerEligible = canCropActiveLayer();
+  const isOverlay = store.layers.length > 1 && store.layers.indexOf(active) > 0 && layerEligible;
+  const resolvedTarget = target || (isOverlay ? 'layer' : 'canvas');
+
+  if (resolvedTarget === 'layer' && layerEligible) {
+    const left = Math.max(0, active.x - active.width / 2);
+    const top = Math.max(0, active.y - active.height / 2);
+    const right = Math.min(store.doc.width, active.x + active.width / 2);
+    const bottom = Math.min(store.doc.height, active.y + active.height / 2);
+    const w = Math.max(32, right - left);
+    const h = Math.max(32, bottom - top);
+    const padX = Math.round(w * 0.08);
+    const padY = Math.round(h * 0.08);
+    store.cropBox = {
+      target: 'layer',
+      layerId: active.id,
+      x: Math.round(left + padX),
+      y: Math.round(top + padY),
+      w: Math.max(32, Math.round(w - padX * 2)),
+      h: Math.max(32, Math.round(h - padY * 2)),
+      aspect: null
+    };
+  } else {
+    store.cropBox = {
+      target: 'canvas',
+      layerId: null,
+      x: Math.round(store.doc.width * 0.1),
+      y: Math.round(store.doc.height * 0.1),
+      w: Math.round(store.doc.width * 0.8),
+      h: Math.round(store.doc.height * 0.8),
+      aspect: null
+    };
+  }
 }
 
 export function applyCropBox() {
   const c = store.cropBox;
   if (!c || c.w < 16 || c.h < 16) return;
 
+  if (c.target === 'layer') {
+    const layer = store.layers.find((l) => l.id === c.layerId) || getActiveLayer();
+    if (!layer || !layer.sourceCanvas) {
+      store.cropBox = null;
+      return;
+    }
+
+    const srcW = layer.sourceCanvas.width;
+    const srcH = layer.sourceCanvas.height;
+    const scaleX = srcW / layer.width;
+    const scaleY = srcH / layer.height;
+    const outW = Math.max(8, Math.round(c.w * scaleX));
+    const outH = Math.max(8, Math.round(c.h * scaleY));
+
+    const newSrc = document.createElement('canvas');
+    newSrc.width = outW;
+    newSrc.height = outH;
+    const sCtx = newSrc.getContext('2d');
+    sCtx.imageSmoothingEnabled = true;
+    sCtx.imageSmoothingQuality = 'high';
+
+    // Render layer's raw source pixels into the cropped box frame (handles rotation, flip & scale cleanly)
+    const cropCenterX = c.x + c.w / 2;
+    const cropCenterY = c.y + c.h / 2;
+    sCtx.save();
+    sCtx.translate(outW / 2, outH / 2);
+    sCtx.scale(scaleX, scaleY);
+    sCtx.translate(layer.x - cropCenterX, layer.y - cropCenterY);
+    sCtx.rotate(layer.rotation);
+    sCtx.scale(layer.flipX, layer.flipY);
+    sCtx.drawImage(layer.sourceCanvas, -layer.width / 2, -layer.height / 2, layer.width, layer.height);
+    sCtx.restore();
+
+    let newMask = null;
+    if (layer.maskCanvas) {
+      newMask = document.createElement('canvas');
+      newMask.width = outW;
+      newMask.height = outH;
+      const mCtx = newMask.getContext('2d');
+      mCtx.save();
+      mCtx.translate(outW / 2, outH / 2);
+      mCtx.scale(scaleX, scaleY);
+      mCtx.translate(layer.x - cropCenterX, layer.y - cropCenterY);
+      mCtx.rotate(layer.rotation);
+      mCtx.scale(layer.flipX, layer.flipY);
+      mCtx.drawImage(layer.maskCanvas, -layer.width / 2, -layer.height / 2, layer.width, layer.height);
+      mCtx.restore();
+    }
+
+    layer.sourceCanvas = newSrc;
+    layer.maskCanvas = newMask;
+    layer.processedCanvas = null;
+    layer.width = Math.round(c.w);
+    layer.height = Math.round(c.h);
+    layer.x = cropCenterX;
+    layer.y = cropCenterY;
+    layer.rotation = 0;
+    layer.flipX = 1;
+    layer.flipY = 1;
+    layer.dirty = true;
+
+    store.cropBox = null;
+    store.activeTool = 'select';
+    pushHistory('Crop Layer');
+    emit('stateChange');
+    emit('render');
+    return;
+  }
+
+  // Full Canvas Crop
   store.doc.width = Math.round(c.w);
   store.doc.height = Math.round(c.h);
 
