@@ -205,9 +205,26 @@ function updateHeaderUI() {
   });
 }
 
+export function deselectLayer(silent = false) {
+  if (!store.activeLayerId) return false;
+  store.activeLayerId = null;
+  store.viewport.snapGuides = { x: null, y: null };
+  emit('stateChange');
+  emit('render');
+  if (!silent) showToast('Deselected');
+  return true;
+}
+
 function selectTool(toolId, autoOpenMobile = true) {
   store.activeTool = toolId;
   store.doc.fit.eyedropperActive = false;
+
+  const needsRasterLayer = ['adjust', 'filters', 'clone', 'heal', 'mosaic', 'blur', 'liquify', 'cutout', 'draw'];
+  if (!store.activeLayerId && needsRasterLayer.includes(toolId) && store.layers.length > 0) {
+    const candidate = [...store.layers].reverse().find((l) => l.visible && (l.type === 'image' || l.type === 'paint'))
+      || store.layers[store.layers.length - 1];
+    store.activeLayerId = candidate.id;
+  }
 
   if (toolId === 'crop' && !store.cropBox) {
     initCropBox();
@@ -564,8 +581,23 @@ function bindViewportEvents() {
   canvasEl.addEventListener('wheel', (e) => {
     e.preventDefault();
     const rect = canvasEl.getBoundingClientRect();
-    const factor = e.deltaY < 0 ? 1.12 : 0.89;
-    setZoom(store.viewport.zoom * factor, { x: e.clientX - rect.left, y: e.clientY - rect.top });
+
+    // Ctrl/Cmd + Wheel -> Zoom anchored at cursor
+    if (e.ctrlKey || e.metaKey) {
+      const factor = e.deltaY < 0 ? 1.12 : 0.89;
+      setZoom(store.viewport.zoom * factor, { x: e.clientX - rect.left, y: e.clientY - rect.top });
+      return;
+    }
+
+    // Shift + Wheel -> Horizontal Scroll (Left / Right)
+    if (e.shiftKey && e.deltaX === 0) {
+      store.viewport.panX -= e.deltaY;
+    } else {
+      // Normal Wheel / Two-Finger Trackpad Scroll -> Vertical & Horizontal Pan
+      store.viewport.panX -= e.deltaX;
+      store.viewport.panY -= e.deltaY;
+    }
+    needsRender = true;
   }, { passive: false });
 
   canvasEl.addEventListener('pointerdown', (e) => {
@@ -724,6 +756,14 @@ function bindViewportEvents() {
             break;
           }
         }
+      }
+
+      // Clicking empty space outside all layers deselects the current layer
+      if (!handle) {
+        if (store.activeLayerId) {
+          deselectLayer(true);
+        }
+        return;
       }
 
       // Check Double-Tap / Double-Click on Text Layer
@@ -1128,8 +1168,12 @@ function renderLayersPanel() {
   listEl.querySelectorAll('.layer-item').forEach((el) => {
     el.addEventListener('click', (e) => {
       if (e.target.closest('button')) return;
-      store.activeLayerId = el.dataset.id;
-      emit('stateChange');
+      if (store.activeLayerId === el.dataset.id) {
+        deselectLayer(true);
+      } else {
+        store.activeLayerId = el.dataset.id;
+        emit('stateChange');
+      }
     });
     el.addEventListener('dragstart', () => { dragLayerIdx = Number(el.dataset.idx); el.classList.add('dragging'); });
     el.addEventListener('dragend', () => el.classList.remove('dragging'));
@@ -1220,11 +1264,13 @@ function renderContextualPanel() {
   if (tool === 'select') {
     container.innerHTML = `
       <div class="pill-strip">
-        <button id="btnCenterLayer" class="px-3 py-2 rounded-full bg-studio-bg hover:bg-studio-hover border border-studio-border text-[11px] font-medium">Center Layer</button>
-        <button id="btnFitLayerCanvas" class="px-3 py-2 rounded-full bg-studio-bg hover:bg-studio-hover border border-studio-border text-[11px] font-medium">Fit to Bounds</button>
+        <button id="btnDeselectLayer" ${!active ? 'disabled' : ''} class="px-3 py-2 rounded-full bg-studio-bg hover:bg-studio-hover border border-studio-border text-[11px] font-semibold text-pink-300 disabled:opacity-35">Deselect (Esc)</button>
+        <button id="btnCenterLayer" ${!active ? 'disabled' : ''} class="px-3 py-2 rounded-full bg-studio-bg hover:bg-studio-hover border border-studio-border text-[11px] font-medium disabled:opacity-35">Center Layer</button>
+        <button id="btnFitLayerCanvas" ${!active ? 'disabled' : ''} class="px-3 py-2 rounded-full bg-studio-bg hover:bg-studio-hover border border-studio-border text-[11px] font-medium disabled:opacity-35">Fit to Bounds</button>
       </div>
-      <p class="text-gray-400 text-[11px]">Pinch with 2 fingers to zoom/pan. Double-tap text layers to edit directly.</p>
+      <p class="text-gray-400 text-[11px]">${active ? 'Tap outside canvas, tap active layer again, or press Esc to deselect.' : 'No layer selected. Tap any layer on canvas or in Layers to select.'}</p>
     `;
+    document.getElementById('btnDeselectLayer')?.addEventListener('click', () => deselectLayer(false));
     document.getElementById('btnCenterLayer')?.addEventListener('click', () => {
       if (!active) return;
       active.x = store.doc.width / 2;
@@ -1960,6 +2006,11 @@ function bindKeyboardShortcuts() {
       }
       return;
     }
+    if (mod && e.shiftKey && code === 'KeyA') {
+      e.preventDefault();
+      deselectLayer(false);
+      return;
+    }
     if (mod && (code === 'Digit0' || code === 'Numpad0')) {
       e.preventDefault();
       fitDocumentToViewport();
@@ -1976,6 +2027,7 @@ function bindKeyboardShortcuts() {
     else if (code === 'KeyC') selectTool('crop', false);
     else if (code === 'Escape') {
       if (store.activeTool === 'crop') selectTool('select', false);
+      else deselectLayer(false);
     } else if (code === 'BracketLeft' || code === 'BracketRight') {
       const delta = code === 'BracketRight' ? 8 : -8;
       store.brush.size = Math.max(4, Math.min(240, store.brush.size + delta));

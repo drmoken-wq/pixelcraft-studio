@@ -1,5 +1,5 @@
-const CACHE_NAME = 'pixelcraft-studio-v5';
-const RUNTIME_CACHE = 'pixelcraft-runtime-v5';
+const CACHE_NAME = 'pixelcraft-studio-v7';
+const RUNTIME_CACHE = 'pixelcraft-runtime-v7';
 const RUNTIME_HOSTS = ['fonts.googleapis.com', 'fonts.gstatic.com', 'unpkg.com'];
 const ASSETS = [
   './',
