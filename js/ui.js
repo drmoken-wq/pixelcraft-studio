@@ -1,6 +1,7 @@
 import {
   store, getActiveLayer, createLayer, duplicateLayer, deleteLayer,
-  reorderLayers, pushHistory, undo, redo, screenToDoc, docToScreen,
+  reorderLayers, moveLayer, renameLayer, mergeLayerDown,
+  pushHistory, undo, redo, screenToDoc, docToScreen,
   cloneCanvas, on, emit
 } from './state.js';
 import { DEFAULT_ADJUSTMENTS, FILTER_PRESETS } from './filters.js';
@@ -21,37 +22,53 @@ import {
 } from './tools-meme.js';
 
 const TOOLS = [
-  { id: 'select',  label: 'Move',    icon: 'mouse-pointer-2', hint: 'Move, Resize & Rotate (V)' },
-  { id: 'fit',     label: 'Fit',     icon: 'maximize-2',      hint: 'Smart Borders & Aspect Ratios' },
-  { id: 'crop',    label: 'Crop',    icon: 'crop',            hint: 'Crop, Straighten & Resize (C)' },
-  { id: 'adjust',  label: 'Adjust',  icon: 'sliders-horizontal', hint: 'Light, Color & Unsharp Mask' },
-  { id: 'filters', label: 'Filters', icon: 'wand-2',          hint: 'One-Click Creative Presets' },
-  { id: 'clone',   label: 'Clone',   icon: 'stamp',           hint: 'Alt+Click or Drag Target to Set Source (S)' },
-  { id: 'heal',    label: 'Heal',    icon: 'bandage',         hint: 'Spot Healing / Blemish Removal' },
-  { id: 'mosaic',  label: 'Mosaic',  icon: 'grid-3x3',        hint: 'Pixelate / Censor Brush' },
-  { id: 'blur',    label: 'Blur',    icon: 'droplet',         hint: 'Selective Brush & Tilt-Shift Blur' },
-  { id: 'liquify', label: 'Liquify', icon: 'waves',           hint: 'Meme Face Warp (Push / Bloat / Pucker)' },
-  { id: 'cutout',  label: 'Cutout',  icon: 'scissors',        hint: 'Eraser, Magic Wand & Lasso Stickers (E)' },
-  { id: 'text',    label: 'Meme/Text', icon: 'type',          hint: 'Arabic & English Typography Studio (T)' },
-  { id: 'draw',    label: 'Draw',    icon: 'paintbrush',      hint: 'Pen, Airbrush, Highlighter & Neon (B)' },
-  { id: 'shapes',  label: 'Shapes',  icon: 'shapes',          hint: 'Callout Arrows, Bubbles & Starbursts' }
+  { id: 'select',  label: 'Move',      icon: 'mouse-pointer-2',    hint: 'Move, Resize & Rotate (V)' },
+  { id: 'fit',     label: 'Fit',       icon: 'maximize-2',         hint: 'Smart Borders & Aspect Ratios' },
+  { id: 'crop',    label: 'Crop',      icon: 'crop',               hint: 'Crop, Straighten & Resize (C)' },
+  { id: 'adjust',  label: 'Adjust',    icon: 'sliders-horizontal', hint: 'Light, Color & Unsharp Mask' },
+  { id: 'filters', label: 'Filters',   icon: 'wand-2',             hint: 'One-Click Creative Presets' },
+  { id: 'clone',   label: 'Clone',     icon: 'stamp',              hint: 'Alt+Click or Drag Reticle (S)' },
+  { id: 'heal',    label: 'Heal',      icon: 'bandage',            hint: 'Spot Healing Brush' },
+  { id: 'mosaic',  label: 'Mosaic',    icon: 'grid-3x3',           hint: 'Pixelate / Censor Brush' },
+  { id: 'blur',    label: 'Blur',      icon: 'droplet',            hint: 'Selective & Tilt-Shift Blur' },
+  { id: 'liquify', label: 'Liquify',   icon: 'waves',              hint: 'Meme Warp (Push/Bloat/Pucker)' },
+  { id: 'cutout',  label: 'Cutout',    icon: 'scissors',           hint: 'Eraser, Wand & Lasso (E)' },
+  { id: 'text',    label: 'Meme/Text', icon: 'type',               hint: 'Arabic & English Typography (T)' },
+  { id: 'draw',    label: 'Draw',      icon: 'paintbrush',         hint: 'Pen, Airbrush, Neon (B)' },
+  { id: 'shapes',  label: 'Shapes',    icon: 'shapes',             hint: 'Arrows, Bubbles & Starbursts' }
 ];
+
+const TEXT_SWATCHES = ['#ffffff', '#000000', '#facc15', '#ec4899', '#7c3aed', '#ef4444', '#22c55e', '#38bdf8'];
 
 let canvasEl, ctx, viewportEl;
 let needsRender = true;
-let pointerMode = null; // 'pan' | 'transform' | 'brush' | 'crop' | 'cloneTarget' | 'tiltShift' | 'lasso' | 'mask'
+let pointerMode = null; // 'pan' | 'pinch' | 'transform' | 'brush' | 'crop' | 'cloneTarget' | 'tiltShift' | 'lasso' | 'mask'
 let transformState = null;
 let dragLayerIdx = null;
 let exportFormat = 'image/png';
 let exportQuality = 0.92;
 let exportSizeTimer = null;
 
+// Mobile Bottom Sheet State ('none' | 'tool' | 'layers')
+let mobileSheet = 'none';
+
+// Multi-Touch Gesture & Stroke Revert State
+const activePointers = new Map();
+let pinchState = null;
+let preStrokeBackup = null;
+let lastTapInfo = { time: 0, x: 0, y: 0, layerId: null };
+let editingTextLayerId = null;
+
+function isMobileView() {
+  return window.innerWidth < 768;
+}
+
 export function showToast(msg) {
   const el = document.getElementById('toast');
   el.textContent = msg;
   el.classList.remove('opacity-0');
   clearTimeout(el._timer);
-  el._timer = setTimeout(() => el.classList.add('opacity-0'), 2200);
+  el._timer = setTimeout(() => el.classList.add('opacity-0'), 2000);
 }
 
 export function initUI() {
@@ -63,6 +80,7 @@ export function initUI() {
   bindHeaderEvents();
   bindViewportEvents();
   bindLayerControls();
+  bindTextModal();
   bindExportModal();
   bindKeyboardShortcuts();
 
@@ -76,11 +94,17 @@ export function initUI() {
   on('historyChange', updateHeaderUI);
   on('fitViewport', fitDocumentToViewport);
 
-  window.addEventListener('resize', resizeViewportCanvas);
+  window.addEventListener('resize', () => {
+    syncDockHeightVar();
+    resizeViewportCanvas();
+    syncMobileSheets();
+  });
+
+  syncDockHeightVar();
   resizeViewportCanvas();
+  syncMobileSheets();
   fitDocumentToViewport();
 
-  // Start 60fps Render Loop
   function loop() {
     if (needsRender) {
       renderViewport(ctx, canvasEl);
@@ -91,6 +115,13 @@ export function initUI() {
   requestAnimationFrame(loop);
 }
 
+function syncDockHeightVar() {
+  const dock = document.getElementById('toolDock');
+  if (dock && isMobileView()) {
+    document.documentElement.style.setProperty('--dock-height', `${dock.offsetHeight}px`);
+  }
+}
+
 function resizeViewportCanvas() {
   const rect = viewportEl.getBoundingClientRect();
   canvasEl.width = Math.max(100, Math.floor(rect.width));
@@ -98,22 +129,54 @@ function resizeViewportCanvas() {
   needsRender = true;
 }
 
+function getMobileBottomObstruction() {
+  if (!isMobileView() || mobileSheet === 'none') return 0;
+  const el = mobileSheet === 'tool'
+    ? document.getElementById('toolPropsSection')
+    : document.getElementById('layersSection');
+  return el ? el.offsetHeight : 0;
+}
+
+function syncMobileSheets() {
+  const toolSec = document.getElementById('toolPropsSection');
+  const layerSec = document.getElementById('layersSection');
+
+  const toolOpen = mobileSheet === 'tool';
+  const layerOpen = mobileSheet === 'layers';
+
+  toolSec.classList.toggle('mobile-sheet-open', toolOpen);
+  toolSec.classList.toggle('mobile-sheet-closed', !toolOpen);
+
+  layerSec.classList.toggle('mobile-sheet-open', layerOpen);
+  layerSec.classList.toggle('mobile-sheet-closed', !layerOpen);
+}
+
 export function fitDocumentToViewport() {
-  const pad = 72;
-  const zx = (canvasEl.width - pad) / store.doc.width;
-  const zy = (canvasEl.height - pad) / store.doc.height;
+  const obs = getMobileBottomObstruction();
+  const padX = isMobileView() ? 24 : 72;
+  const padY = isMobileView() ? 36 : 72;
+  const availW = Math.max(80, canvasEl.width - padX);
+  const availH = Math.max(80, canvasEl.height - obs - padY);
+
+  const zx = availW / store.doc.width;
+  const zy = availH / store.doc.height;
   store.viewport.zoom = Math.max(0.05, Math.min(2.5, Math.min(zx, zy)));
   store.viewport.panX = 0;
-  store.viewport.panY = 0;
+  store.viewport.panY = -obs / 2;
   updateHeaderUI();
   needsRender = true;
 }
 
 function updateHeaderUI() {
-  document.getElementById('zoomLabel').textContent = `${Math.round(store.viewport.zoom * 100)}%`;
+  const zoomLbl = document.getElementById('zoomLabel');
+  if (zoomLbl) zoomLbl.textContent = `${Math.round(store.viewport.zoom * 100)}%`;
+
   document.getElementById('docDimensionsBadge').textContent = `${store.doc.width} × ${store.doc.height}`;
   document.getElementById('btnUndo').disabled = store.history.index <= 0;
   document.getElementById('btnRedo').disabled = store.history.index >= store.history.stack.length - 1;
+
+  const countBadge = document.getElementById('mobileLayerCount');
+  if (countBadge) countBadge.textContent = String(store.layers.length);
 
   const toolDef = TOOLS.find((t) => t.id === store.activeTool);
   if (toolDef) {
@@ -125,9 +188,10 @@ function updateHeaderUI() {
   });
 }
 
-function selectTool(toolId) {
+function selectTool(toolId, autoOpenMobile = true) {
   store.activeTool = toolId;
   store.doc.fit.eyedropperActive = false;
+
   if (toolId === 'crop' && !store.cropBox) {
     initCropBox();
   } else if (toolId !== 'crop') {
@@ -135,11 +199,17 @@ function selectTool(toolId) {
   }
 
   if (toolId === 'text' && getActiveLayer()?.type !== 'text') {
-    addTextLayer({ text: 'DOUBLE CLICK OR EDIT TEXT' });
+    addTextLayer({ text: 'TAP TWICE TO EDIT' });
   }
 
   renderContextualPanel();
   updateHeaderUI();
+
+  if (isMobileView() && autoOpenMobile) {
+    mobileSheet = 'tool';
+    syncMobileSheets();
+    requestAnimationFrame(() => fitDocumentToViewport());
+  }
   needsRender = true;
 }
 
@@ -155,13 +225,13 @@ function buildToolDock() {
   dock.addEventListener('click', (e) => {
     const btn = e.target.closest('.tool-btn');
     if (!btn) return;
-    selectTool(btn.dataset.tool);
+    selectTool(btn.dataset.tool, true);
   });
   lucide.createIcons();
 }
 
 // ============================================================================
-// IMAGE IMPORT (OPEN, DRAG & DROP, CTRL+V PASTE)
+// IMAGE IMPORT & HEADER CONTROLS
 // ============================================================================
 export function loadImageFile(file, asNewLayer = false) {
   if (!file || !file.type.startsWith('image/')) return;
@@ -283,13 +353,12 @@ function bindHeaderEvents() {
           return;
         }
       }
-      showToast('No image found in clipboard');
+      showToast('No image in clipboard');
     } catch {
-      showToast('Press Ctrl+V directly on the canvas to paste');
+      showToast('Press Ctrl+V to paste image');
     }
   });
 
-  // Global Paste Listener
   window.addEventListener('paste', (e) => {
     const items = e.clipboardData?.items;
     if (!items) return;
@@ -302,7 +371,6 @@ function bindHeaderEvents() {
     }
   });
 
-  // Drag & Drop onto Viewport
   const dropOverlay = document.getElementById('dropOverlay');
   viewportEl.addEventListener('dragover', (e) => {
     e.preventDefault();
@@ -316,14 +384,14 @@ function bindHeaderEvents() {
     if (file) loadImageFile(file, e.shiftKey);
   });
 
-  // Undo / Redo
   document.getElementById('btnUndo').addEventListener('click', () => { if (undo()) showToast('Undo'); });
   document.getElementById('btnRedo').addEventListener('click', () => { if (redo()) showToast('Redo'); });
 
-  // Hold-to-Compare Before/After
+  // Hold-to-Compare (Guaranteed non-sticking on Android touchscreens)
   const btnCompare = document.getElementById('btnCompare');
   const compareBadge = document.getElementById('compareBadge');
-  const startCompare = () => {
+  const startCompare = (e) => {
+    e.preventDefault();
     store.viewport.isComparing = true;
     compareBadge.classList.remove('hidden');
     needsRender = true;
@@ -335,43 +403,39 @@ function bindHeaderEvents() {
     needsRender = true;
   };
   btnCompare.addEventListener('pointerdown', startCompare);
-  window.addEventListener('pointerup', endCompare);
+  btnCompare.addEventListener('pointerup', endCompare);
+  btnCompare.addEventListener('pointercancel', endCompare);
   btnCompare.addEventListener('pointerleave', endCompare);
+  btnCompare.addEventListener('touchend', endCompare);
+  btnCompare.addEventListener('touchcancel', endCompare);
+  window.addEventListener('pointerup', endCompare);
+  window.addEventListener('blur', endCompare);
 
-  // Zoom Controls
-  document.getElementById('btnZoomIn').addEventListener('click', () => setZoom(store.viewport.zoom * 1.25));
-  document.getElementById('btnZoomOut').addEventListener('click', () => setZoom(store.viewport.zoom / 1.25));
-  document.getElementById('btnZoomFit').addEventListener('click', fitDocumentToViewport);
-  document.getElementById('btnZoom100').addEventListener('click', () => setZoom(1));
+  // Zoom & Fit Controls
+  document.getElementById('btnZoomIn')?.addEventListener('click', () => setZoom(store.viewport.zoom * 1.25));
+  document.getElementById('btnZoomOut')?.addEventListener('click', () => setZoom(store.viewport.zoom / 1.25));
+  document.getElementById('btnZoomFit')?.addEventListener('click', fitDocumentToViewport);
+  document.getElementById('btnZoom100')?.addEventListener('click', () => setZoom(1));
+  document.getElementById('btnMobileFit')?.addEventListener('click', fitDocumentToViewport);
+  document.getElementById('btnQuickCopy')?.addEventListener('click', copyCompositeToClipboard);
 
-  // Quick Copy to Clipboard
-  document.getElementById('btnQuickCopy').addEventListener('click', copyCompositeToClipboard);
-
-  // Mobile Drawer Controls
-  const rightPanel = document.getElementById('rightPanel');
-  document.getElementById('btnToggleRightPanel').addEventListener('click', () => {
-    rightPanel.classList.toggle('translate-x-full');
+  // Mobile Bottom Sheet Toggles
+  document.getElementById('btnCloseToolSheet').addEventListener('click', () => {
+    mobileSheet = 'none';
+    syncMobileSheets();
+    requestAnimationFrame(() => fitDocumentToViewport());
   });
-  document.getElementById('btnCloseDrawer').addEventListener('click', () => {
-    rightPanel.classList.add('translate-x-full');
+
+  document.getElementById('btnMobileLayers').addEventListener('click', () => {
+    mobileSheet = mobileSheet === 'layers' ? 'none' : 'layers';
+    syncMobileSheets();
+    requestAnimationFrame(() => fitDocumentToViewport());
   });
 
-  const tabProps = document.getElementById('mobileTabProps');
-  const tabLayers = document.getElementById('mobileTabLayers');
-  const secProps = document.getElementById('toolPropsSection');
-  const secLayers = document.getElementById('layersSection');
-
-  tabProps.addEventListener('click', () => {
-    tabProps.classList.add('border-studio-accent', 'text-white');
-    tabLayers.classList.remove('border-studio-accent', 'text-white');
-    secProps.classList.remove('hidden');
-  });
-  tabLayers.addEventListener('click', () => {
-    tabLayers.classList.add('border-studio-accent', 'text-white');
-    tabProps.classList.remove('border-studio-accent', 'text-white');
-    secProps.classList.add('hidden');
-    secLayers.classList.remove('h-[44%]');
-    secLayers.classList.add('flex-1');
+  document.getElementById('btnCloseLayersSheet').addEventListener('click', () => {
+    mobileSheet = 'none';
+    syncMobileSheets();
+    requestAnimationFrame(() => fitDocumentToViewport());
   });
 }
 
@@ -391,11 +455,89 @@ function setZoom(newZoom, anchorScreen = null) {
 }
 
 // ============================================================================
-// VIEWPORT POINTER, PAN/ZOOM & INTERACTIVE TOOL DISPATCH
+// MULTI-TOUCH GESTURE ENGINE & INTERACTIVE CANVAS POINTERS
 // ============================================================================
+function revertInProgressSingleFingerOp() {
+  if (!preStrokeBackup) return;
+  const b = preStrokeBackup;
+  if (b.kind === 'brush' && b.layer) {
+    endBrushStroke();
+    b.layer.sourceCanvas = b.sourceCanvas;
+    b.layer.dirty = true;
+  } else if (b.kind === 'mask' && b.layer) {
+    b.layer.maskCanvas = b.maskCanvas;
+  } else if (b.kind === 'transform' && b.layer) {
+    b.layer.x = b.orig.x;
+    b.layer.y = b.orig.y;
+    b.layer.width = b.orig.width;
+    b.layer.height = b.orig.height;
+    b.layer.rotation = b.orig.rotation;
+    if (b.layer.type === 'text' && b.layer.textProps) {
+      b.layer.textProps.fontSize = b.orig.fontSize;
+    }
+    store.viewport.snapGuides = { x: null, y: null };
+  } else if (b.kind === 'crop' && store.cropBox) {
+    store.cropBox = { ...b.orig };
+  } else if (b.kind === 'lasso') {
+    store.cutout.lassoPoints = [];
+  }
+  preStrokeBackup = null;
+}
+
+function getTwoPointerMetrics() {
+  const pts = Array.from(activePointers.values());
+  const p1 = pts[0], p2 = pts[1];
+  return {
+    dist: Math.max(10, Math.hypot(p2.x - p1.x, p2.y - p1.y)),
+    midX: (p1.x + p2.x) / 2,
+    midY: (p1.y + p2.y) / 2
+  };
+}
+
+function clampCropBox(c, handle, orig, dx, dy) {
+  const MIN = 32;
+  const maxW = store.doc.width;
+  const maxH = store.doc.height;
+
+  if (handle === 'move') {
+    c.x = Math.max(0, Math.min(maxW - c.w, orig.x + dx));
+    c.y = Math.max(0, Math.min(maxH - c.h, orig.y + dy));
+    return;
+  }
+
+  let left = orig.x;
+  let top = orig.y;
+  let right = orig.x + orig.w;
+  let bottom = orig.y + orig.h;
+
+  if (handle.includes('l')) left = Math.max(0, Math.min(right - MIN, orig.x + dx));
+  if (handle.includes('r')) right = Math.min(maxW, Math.max(left + MIN, orig.x + orig.w + dx));
+  if (handle.includes('t')) top = Math.max(0, Math.min(bottom - MIN, orig.y + dy));
+  if (handle.includes('b')) bottom = Math.min(maxH, Math.max(top + MIN, orig.y + orig.h + dy));
+
+  let w = Math.max(MIN, right - left);
+  let h = Math.max(MIN, bottom - top);
+
+  if (c.aspect) {
+    h = w / c.aspect;
+    if (handle.includes('t')) top = bottom - h;
+    if (top < 0) { top = 0; h = bottom; w = h * c.aspect; }
+    if (top + h > maxH) { h = maxH - top; w = h * c.aspect; }
+    if (handle.includes('l')) left = right - w;
+    if (left < 0) { left = 0; w = right; h = w / c.aspect; }
+    if (left + w > maxW) { w = maxW - left; h = w / c.aspect; }
+    w = Math.max(MIN, w);
+    h = Math.max(MIN, h);
+  }
+
+  c.x = Math.max(0, Math.min(maxW - MIN, left));
+  c.y = Math.max(0, Math.min(maxH - MIN, top));
+  c.w = Math.max(MIN, Math.min(maxW - c.x, w));
+  c.h = Math.max(MIN, Math.min(maxH - c.y, h));
+}
+
 function bindViewportEvents() {
   let lastPan = null;
-  let pinchDist = null;
 
   canvasEl.addEventListener('wheel', (e) => {
     e.preventDefault();
@@ -409,16 +551,30 @@ function bindViewportEvents() {
     const rect = canvasEl.getBoundingClientRect();
     const sx = e.clientX - rect.left;
     const sy = e.clientY - rect.top;
+    const isTouch = e.pointerType === 'touch';
+
+    activePointers.set(e.pointerId, { x: sx, y: sy, pointerType: e.pointerType });
+
+    // Multi-Touch Takeover (>= 2 fingers): Revert accidental single-finger stroke & start pinch/pan
+    if (activePointers.size >= 2) {
+      revertInProgressSingleFingerOp();
+      pointerMode = 'pinch';
+      transformState = null;
+      pinchState = getTwoPointerMetrics();
+      needsRender = true;
+      return;
+    }
+
     const docPt = screenToDoc(sx, sy, canvasEl.width, canvasEl.height);
 
-    // Middle-click or Spacebar Pan
+    // Spacebar or Middle-Click Pan
     if (e.button === 1 || store.viewport.spacePressed) {
       pointerMode = 'pan';
       lastPan = { x: e.clientX, y: e.clientY };
       return;
     }
 
-    // Eyedropper in Fit Tool
+    // Fit Eyedropper
     if (store.activeTool === 'fit' && store.doc.fit.eyedropperActive) {
       const hex = sampleDocumentColor(docPt.x, docPt.y);
       store.doc.fit.solidColor = hex;
@@ -429,9 +585,10 @@ function bindViewportEvents() {
       return;
     }
 
-    // Crop Box Interaction
+    // Crop Box Handles (Touch-friendly 24px radius)
     if (store.activeTool === 'crop' && store.cropBox) {
       const c = store.cropBox;
+      const hitR = isTouch ? 24 : 16;
       const tl = docToScreen(c.x, c.y, canvasEl.width, canvasEl.height);
       const br = docToScreen(c.x + c.w, c.y + c.h, canvasEl.width, canvasEl.height);
       const corners = [
@@ -441,30 +598,36 @@ function bindViewportEvents() {
         { name: 'br', x: br.x, y: br.y }
       ];
       for (const h of corners) {
-        if (Math.hypot(sx - h.x, sy - h.y) < 16) {
+        if (Math.hypot(sx - h.x, sy - h.y) <= hitR) {
           pointerMode = 'crop';
+          preStrokeBackup = { kind: 'crop', orig: { ...c } };
           transformState = { handle: h.name, startDoc: docPt, orig: { ...c } };
           return;
         }
       }
       if (docPt.x >= c.x && docPt.x <= c.x + c.w && docPt.y >= c.y && docPt.y <= c.y + c.h) {
         pointerMode = 'crop';
+        preStrokeBackup = { kind: 'crop', orig: { ...c } };
         transformState = { handle: 'move', startDoc: docPt, orig: { ...c } };
       }
       return;
     }
 
-    // Clone Stamp Draggable Crosshair Handle (Touch/Mouse Friendly)
+    // Clone Stamp Crosshair Target vs Brush
     if (store.activeTool === 'clone') {
       const srcScreen = docToScreen(store.clone.sourceDoc.x, store.clone.sourceDoc.y, canvasEl.width, canvasEl.height);
-      if (!e.altKey && Math.hypot(sx - srcScreen.x, sy - srcScreen.y) <= 20) {
+      const hitR = isTouch ? 28 : 20;
+      if (!e.altKey && Math.hypot(sx - srcScreen.x, sy - srcScreen.y) <= hitR) {
         pointerMode = 'cloneTarget';
         return;
       }
+      const layer = getActiveLayer();
+      const backupCanvas = layer?.sourceCanvas ? cloneCanvas(layer.sourceCanvas) : null;
       if (beginBrushStroke(docPt, e.altKey)) {
         pointerMode = 'brush';
+        preStrokeBackup = { kind: 'brush', layer, sourceCanvas: backupCanvas };
       } else {
-        showToast('Clone Source Point Set');
+        showToast('Clone Source Set');
       }
       needsRender = true;
       return;
@@ -473,24 +636,27 @@ function bindViewportEvents() {
     // Tilt-Shift Focal Ring Handles
     if (store.activeTool === 'blur' && store.selectiveBlur.mode === 'tiltshift' && store.doc.tiltShift.enabled) {
       const ts = store.doc.tiltShift;
+      const hitR = isTouch ? 26 : 18;
       const center = docToScreen(ts.x, ts.y, canvasEl.width, canvasEl.height);
       const rEdge = { x: center.x + ts.radius * store.viewport.zoom, y: center.y };
-      if (Math.hypot(sx - rEdge.x, sy - rEdge.y) <= 18) {
+      if (Math.hypot(sx - rEdge.x, sy - rEdge.y) <= hitR) {
         pointerMode = 'tiltShift';
         transformState = { part: 'radius' };
         return;
       }
-      if (Math.hypot(sx - center.x, sy - center.y) <= 22) {
+      if (Math.hypot(sx - center.x, sy - center.y) <= hitR + 4) {
         pointerMode = 'tiltShift';
         transformState = { part: 'center' };
         return;
       }
     }
 
-    // Cutout Tool Modes
+    // Cutout Tool
     if (store.activeTool === 'cutout') {
       const mode = store.cutout.mode;
+      const layer = getActiveLayer();
       if (mode === 'erase' || mode === 'restore') {
+        preStrokeBackup = layer?.maskCanvas ? { kind: 'mask', layer, maskCanvas: cloneCanvas(layer.maskCanvas) } : null;
         pointerMode = 'mask';
         paintMaskAt(docPt);
         needsRender = true;
@@ -498,33 +664,36 @@ function bindViewportEvents() {
         applyMagicWand(docPt);
       } else if (mode === 'lasso') {
         pointerMode = 'lasso';
+        preStrokeBackup = { kind: 'lasso' };
         store.cutout.lassoPoints = [docPt];
         needsRender = true;
       }
       return;
     }
 
-    // Pixel Brush Tools
+    // Pixel Brushes (Draw, Heal, Mosaic, Liquify, Selective Blur)
     if (['draw', 'heal', 'mosaic', 'liquify'].includes(store.activeTool) ||
         (store.activeTool === 'blur' && store.selectiveBlur.mode === 'brush')) {
+      const layer = getActiveLayer();
+      const backupCanvas = layer?.sourceCanvas ? cloneCanvas(layer.sourceCanvas) : null;
       if (beginBrushStroke(docPt, e.altKey)) {
         pointerMode = 'brush';
+        preStrokeBackup = { kind: 'brush', layer, sourceCanvas: backupCanvas };
         needsRender = true;
       }
       return;
     }
 
-    // Move / Resize / Rotate Layer
+    // Select / Move / Resize / Rotate + Double-Tap Text Edit
     if (['select', 'text', 'shapes'].includes(store.activeTool)) {
       let active = getActiveLayer();
-      let handle = active ? getTransformHandleAt(sx, sy, active, canvasEl.width, canvasEl.height) : null;
+      let handle = active ? getTransformHandleAt(sx, sy, active, canvasEl.width, canvasEl.height, isTouch) : null;
 
       if (!handle) {
-        // Hit-test layers top-to-bottom
         for (let i = store.layers.length - 1; i >= 0; i--) {
           const l = store.layers[i];
           if (!l.visible) continue;
-          const h = getTransformHandleAt(sx, sy, l, canvasEl.width, canvasEl.height);
+          const h = getTransformHandleAt(sx, sy, l, canvasEl.width, canvasEl.height, isTouch);
           if (h) {
             store.activeLayerId = l.id;
             active = l;
@@ -535,20 +704,30 @@ function bindViewportEvents() {
         }
       }
 
+      // Check Double-Tap / Double-Click on Text Layer
+      if (active && active.type === 'text' && handle === 'move') {
+        const now = Date.now();
+        if (lastTapInfo.layerId === active.id && (now - lastTapInfo.time) < 340 &&
+            Math.hypot(sx - lastTapInfo.x, sy - lastTapInfo.y) < 32) {
+          lastTapInfo = { time: 0, x: 0, y: 0, layerId: null };
+          openTextEditModal(active);
+          return;
+        }
+        lastTapInfo = { time: now, x: sx, y: sy, layerId: active.id };
+      }
+
       if (active && !active.locked && handle) {
-        pointerMode = 'transform';
-        transformState = {
-          handle,
-          startDoc: docPt,
-          orig: {
-            x: active.x,
-            y: active.y,
-            width: active.width,
-            height: active.height,
-            rotation: active.rotation,
-            fontSize: active.textProps?.fontSize || 40
-          }
+        const orig = {
+          x: active.x,
+          y: active.y,
+          width: active.width,
+          height: active.height,
+          rotation: active.rotation,
+          fontSize: active.textProps?.fontSize || 40
         };
+        pointerMode = 'transform';
+        preStrokeBackup = { kind: 'transform', layer: active, orig: { ...orig } };
+        transformState = { handle, startDoc: docPt, orig };
       }
     }
   });
@@ -557,6 +736,23 @@ function bindViewportEvents() {
     const rect = canvasEl.getBoundingClientRect();
     const sx = e.clientX - rect.left;
     const sy = e.clientY - rect.top;
+
+    if (activePointers.has(e.pointerId)) {
+      activePointers.set(e.pointerId, { x: sx, y: sy, pointerType: e.pointerType });
+    }
+
+    // Simultaneous 2-Finger Pinch-Zoom + 2-Finger Pan
+    if (pointerMode === 'pinch' && activePointers.size >= 2 && pinchState) {
+      const curr = getTwoPointerMetrics();
+      store.viewport.panX += curr.midX - pinchState.midX;
+      store.viewport.panY += curr.midY - pinchState.midY;
+      setZoom(store.viewport.zoom * (curr.dist / pinchState.dist), { x: curr.midX, y: curr.midY });
+      pinchState = curr;
+      return;
+    }
+
+    if (pointerMode === 'pinch') return;
+
     const docPt = screenToDoc(sx, sy, canvasEl.width, canvasEl.height);
     store.viewport.cursorDoc = docPt;
 
@@ -575,7 +771,7 @@ function bindViewportEvents() {
       return;
     }
 
-    if (pointerMode === 'tiltShift') {
+    if (pointerMode === 'tiltShift' && transformState) {
       const ts = store.doc.tiltShift;
       if (transformState.part === 'center') {
         ts.x = docPt.x;
@@ -607,20 +803,7 @@ function bindViewportEvents() {
 
     if (pointerMode === 'crop' && store.cropBox && transformState) {
       const { handle, startDoc, orig } = transformState;
-      const dx = docPt.x - startDoc.x;
-      const dy = docPt.y - startDoc.y;
-      const c = store.cropBox;
-
-      if (handle === 'move') {
-        c.x = Math.max(0, Math.min(store.doc.width - c.w, orig.x + dx));
-        c.y = Math.max(0, Math.min(store.doc.height - c.h, orig.y + dy));
-      } else {
-        if (handle.includes('r')) c.w = Math.max(30, orig.w + dx);
-        if (handle.includes('b')) c.h = Math.max(30, orig.h + dy);
-        if (handle.includes('l')) { c.x = orig.x + dx; c.w = Math.max(30, orig.w - dx); }
-        if (handle.includes('t')) { c.y = orig.y + dy; c.h = Math.max(30, orig.h - dy); }
-        if (c.aspect) c.h = c.w / c.aspect;
-      }
+      clampCropBox(store.cropBox, handle, orig, docPt.x - startDoc.x, docPt.y - startDoc.y);
       needsRender = true;
       return;
     }
@@ -635,25 +818,15 @@ function bindViewportEvents() {
       if (handle === 'move') {
         let nx = orig.x + dx;
         let ny = orig.y + dy;
+        const snapThresh = 8 / store.viewport.zoom;
+        const cx = store.doc.width / 2;
+        const cy = store.doc.height / 2;
 
-        // Magnetic Center Snap Guides
-        const snapThreshold = 8 / store.viewport.zoom;
-        const centerX = store.doc.width / 2;
-        const centerY = store.doc.height / 2;
+        if (Math.abs(nx - cx) < snapThresh) { nx = cx; store.viewport.snapGuides.x = cx; }
+        else store.viewport.snapGuides.x = null;
 
-        if (Math.abs(nx - centerX) < snapThreshold) {
-          nx = centerX;
-          store.viewport.snapGuides.x = centerX;
-        } else {
-          store.viewport.snapGuides.x = null;
-        }
-
-        if (Math.abs(ny - centerY) < snapThreshold) {
-          ny = centerY;
-          store.viewport.snapGuides.y = centerY;
-        } else {
-          store.viewport.snapGuides.y = null;
-        }
+        if (Math.abs(ny - cy) < snapThresh) { ny = cy; store.viewport.snapGuides.y = cy; }
+        else store.viewport.snapGuides.y = null;
 
         layer.x = nx;
         layer.y = ny;
@@ -682,7 +855,16 @@ function bindViewportEvents() {
     needsRender = true;
   });
 
-  canvasEl.addEventListener('pointerup', () => {
+  const handlePointerRelease = (e) => {
+    activePointers.delete(e.pointerId);
+
+    if (pointerMode === 'pinch') {
+      if (activePointers.size < 2) pinchState = null;
+      if (activePointers.size === 0) pointerMode = null;
+      needsRender = true;
+      return;
+    }
+
     if (pointerMode === 'transform') {
       store.viewport.snapGuides = { x: null, y: null };
       pushHistory('Transform Layer');
@@ -694,36 +876,103 @@ function bindViewportEvents() {
     } else if (pointerMode === 'tiltShift') {
       pushHistory('Tilt-Shift Blur');
     }
+
     pointerMode = null;
     transformState = null;
+    preStrokeBackup = null;
     needsRender = true;
-  });
+  };
 
-  // Two-finger Pinch Zoom & Pan on Touch Devices
-  canvasEl.addEventListener('touchmove', (e) => {
-    if (e.touches.length === 2) {
-      e.preventDefault();
-      const t1 = e.touches[0], t2 = e.touches[1];
-      const dist = Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
-      if (pinchDist) {
-        const rect = canvasEl.getBoundingClientRect();
-        const midX = (t1.clientX + t2.clientX) / 2 - rect.left;
-        const midY = (t1.clientY + t2.clientY) / 2 - rect.top;
-        setZoom(store.viewport.zoom * (dist / pinchDist), { x: midX, y: midY });
-      }
-      pinchDist = dist;
-    }
-  }, { passive: false });
-  canvasEl.addEventListener('touchend', () => { pinchDist = null; });
+  canvasEl.addEventListener('pointerup', handlePointerRelease);
+  canvasEl.addEventListener('pointercancel', handlePointerRelease);
 }
 
 // ============================================================================
-// LAYERS PANEL (DRAG-TO-REORDER, EYE, LOCK, BLEND, OPACITY, FLIP, ROTATE)
+// ON-CANVAS DOUBLE-TAP / DOUBLE-CLICK TEXT EDIT MODAL
+// ============================================================================
+function openTextEditModal(layer) {
+  if (!layer || layer.type !== 'text' || !layer.textProps) return;
+  editingTextLayerId = layer.id;
+  const tp = layer.textProps;
+
+  const modal = document.getElementById('textEditModal');
+  const input = document.getElementById('modalTextInput');
+  const colorIn = document.getElementById('modalTextColor');
+  const fontPills = document.getElementById('modalFontPills');
+  const swatches = document.getElementById('modalColorSwatches');
+
+  input.value = tp.text;
+  colorIn.value = tp.color;
+
+  fontPills.innerHTML = AVAILABLE_FONTS.map((f) => `
+    <button data-font="${f.value}" class="modal-font-pill px-3 py-1.5 rounded-full text-[11px] font-semibold border ${tp.fontFamily === f.value ? 'border-studio-pink bg-studio-pink/25 text-white' : 'border-studio-border bg-studio-bg text-gray-300'}" style="font-family:'${f.value}',sans-serif">${f.value}</button>
+  `).join('');
+
+  swatches.innerHTML = TEXT_SWATCHES.map((sw) => `
+    <button data-color="${sw}" class="modal-color-sw w-7 h-7 rounded-full border-2 ${tp.color.toLowerCase() === sw ? 'border-studio-pink scale-110' : 'border-white/25'}" style="background:${sw}"></button>
+  `).join('');
+
+  fontPills.querySelectorAll('.modal-font-pill').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      tp.fontFamily = btn.dataset.font;
+      openTextEditModal(layer);
+      needsRender = true;
+    });
+  });
+
+  swatches.querySelectorAll('.modal-color-sw').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      tp.color = btn.dataset.color;
+      colorIn.value = tp.color;
+      openTextEditModal(layer);
+      needsRender = true;
+    });
+  });
+
+  modal.classList.remove('hidden');
+  setTimeout(() => { input.focus(); input.select(); }, 30);
+}
+
+function bindTextModal() {
+  const modal = document.getElementById('textEditModal');
+  const input = document.getElementById('modalTextInput');
+  const colorIn = document.getElementById('modalTextColor');
+
+  input.addEventListener('input', () => {
+    const layer = store.layers.find((l) => l.id === editingTextLayerId);
+    if (!layer?.textProps) return;
+    layer.textProps.text = input.value;
+    layer.name = input.value.slice(0, 22) || 'Text Layer';
+    needsRender = true;
+  });
+
+  colorIn.addEventListener('input', () => {
+    const layer = store.layers.find((l) => l.id === editingTextLayerId);
+    if (!layer?.textProps) return;
+    layer.textProps.color = colorIn.value;
+    needsRender = true;
+  });
+
+  const closeModal = () => {
+    if (modal.classList.contains('hidden')) return;
+    modal.classList.add('hidden');
+    editingTextLayerId = null;
+    pushHistory('Edit Text');
+    emit('stateChange');
+  };
+
+  document.getElementById('btnTextModalDone').addEventListener('click', closeModal);
+  modal.addEventListener('click', (e) => { if (e.target === modal) closeModal(); });
+}
+
+// ============================================================================
+// LAYERS PANEL (36x36px MOBILE TAP TARGETS, MOVE UP/DOWN, RENAME, MERGE DOWN)
 // ============================================================================
 function bindLayerControls() {
   document.getElementById('btnAddTextQuick').addEventListener('click', () => {
-    selectTool('text');
     addTextLayer({ text: 'NEW MEME TEXT' });
+    if (isMobileView()) mobileSheet = 'none';
+    syncMobileSheets();
   });
 
   document.getElementById('btnAddPaintQuick').addEventListener('click', () => {
@@ -738,14 +987,21 @@ function bindLayerControls() {
     if (store.activeLayerId) duplicateLayer(store.activeLayerId);
   });
 
-  document.getElementById('btnLayerDelete').addEventListener('click', () => {
-    if (store.activeLayerId && !deleteLayer(store.activeLayerId)) {
-      showToast('Cannot delete the last remaining layer');
+  document.getElementById('btnLayerMergeDown').addEventListener('click', () => {
+    if (!store.activeLayerId || !mergeLayerDown(store.activeLayerId)) {
+      showToast('Select a layer above another to merge down');
+    } else {
+      showToast('Merged layer down');
     }
   });
 
-  const blendSel = document.getElementById('layerBlendSelect');
-  blendSel.addEventListener('change', (e) => {
+  document.getElementById('btnLayerDelete').addEventListener('click', () => {
+    if (store.activeLayerId && !deleteLayer(store.activeLayerId)) {
+      showToast('Cannot delete the last layer');
+    }
+  });
+
+  document.getElementById('layerBlendSelect').addEventListener('change', (e) => {
     const l = getActiveLayer();
     if (!l) return;
     l.blendMode = e.target.value;
@@ -799,83 +1055,99 @@ function renderLayersPanel() {
   }
 
   const listEl = document.getElementById('layersList');
-  // Render top-to-bottom visually
+  const total = store.layers.length;
   const reversed = [...store.layers].map((l, idx) => ({ l, idx })).reverse();
 
   listEl.innerHTML = reversed.map(({ l, idx }) => {
     const isSel = l.id === store.activeLayerId;
     const iconName = l.type === 'text' ? 'type' : l.type === 'shape' ? 'shapes' : l.type === 'paint' ? 'paintbrush' : 'image';
     return `
-      <div class="layer-item flex items-center gap-2 p-1.5 rounded-lg border ${isSel ? 'border-studio-accent bg-studio-accent/15' : 'border-studio-border bg-studio-panel hover:bg-studio-hover'} cursor-pointer transition"
+      <div class="layer-item flex items-center gap-1.5 p-1.5 rounded-xl border ${isSel ? 'border-studio-accent bg-studio-accent/15' : 'border-studio-border bg-studio-panel hover:bg-studio-hover'} cursor-pointer transition"
            draggable="true" data-idx="${idx}" data-id="${l.id}">
-        <div class="w-8 h-8 rounded checker-bg border border-studio-border flex items-center justify-center overflow-hidden shrink-0" data-thumb="${l.id}">
-          <i data-lucide="${iconName}" class="w-3.5 h-3.5 text-gray-400"></i>
+        <div class="w-9 h-9 rounded-lg checker-bg border border-studio-border flex items-center justify-center overflow-hidden shrink-0" data-thumb="${l.id}">
+          <i data-lucide="${iconName}" class="w-4 h-4 text-gray-400"></i>
         </div>
         <div class="flex-1 min-w-0">
-          <p class="text-[11px] font-medium truncate ${l.visible ? 'text-gray-100' : 'text-gray-500 line-through'}">${l.name}</p>
+          <button class="layer-rename text-left w-full text-[11px] font-medium truncate block ${l.visible ? 'text-gray-100' : 'text-gray-500 line-through'}" data-id="${l.id}" title="Tap to Rename">${l.name}</button>
           <p class="text-[9px] text-gray-400 uppercase">${l.type} • ${Math.round(l.opacity * 100)}%</p>
         </div>
-        <button class="layer-lock p-1 rounded hover:bg-gray-700 ${l.locked ? 'text-amber-400' : 'text-gray-500'}" data-id="${l.id}" title="Lock Layer">
-          <i data-lucide="${l.locked ? 'lock' : 'unlock'}" class="w-3 h-3"></i>
-        </button>
-        <button class="layer-vis p-1 rounded hover:bg-gray-700 ${l.visible ? 'text-gray-200' : 'text-gray-600'}" data-id="${l.id}" title="Toggle Visibility">
-          <i data-lucide="${l.visible ? 'eye' : 'eye-off'}" class="w-3.5 h-3.5"></i>
-        </button>
+        <div class="flex items-center gap-0.5 shrink-0">
+          <button class="layer-up w-9 h-9 md:w-6 md:h-6 rounded-lg hover:bg-gray-700 disabled:opacity-25 text-gray-300 flex items-center justify-center" data-id="${l.id}" ${idx === total - 1 ? 'disabled' : ''} title="Move Up">
+            <i data-lucide="chevron-up" class="w-4 h-4 md:w-3.5 md:h-3.5"></i>
+          </button>
+          <button class="layer-down w-9 h-9 md:w-6 md:h-6 rounded-lg hover:bg-gray-700 disabled:opacity-25 text-gray-300 flex items-center justify-center" data-id="${l.id}" ${idx === 0 ? 'disabled' : ''} title="Move Down">
+            <i data-lucide="chevron-down" class="w-4 h-4 md:w-3.5 md:h-3.5"></i>
+          </button>
+          <button class="layer-lock w-9 h-9 md:w-6 md:h-6 rounded-lg hover:bg-gray-700 ${l.locked ? 'text-amber-400' : 'text-gray-500'} flex items-center justify-center" data-id="${l.id}" title="Lock">
+            <i data-lucide="${l.locked ? 'lock' : 'unlock'}" class="w-3.5 h-3.5 md:w-3 md:h-3"></i>
+          </button>
+          <button class="layer-vis w-9 h-9 md:w-6 md:h-6 rounded-lg hover:bg-gray-700 ${l.visible ? 'text-gray-200' : 'text-gray-600'} flex items-center justify-center" data-id="${l.id}" title="Visibility">
+            <i data-lucide="${l.visible ? 'eye' : 'eye-off'}" class="w-4 h-4 md:w-3.5 md:h-3.5"></i>
+          </button>
+        </div>
       </div>
     `;
   }).join('');
 
-  // Render live canvas thumbnails for image/paint layers
   reversed.forEach(({ l }) => {
     if (l.sourceCanvas) {
       const holder = listEl.querySelector(`[data-thumb="${l.id}"]`);
       if (holder) {
         const thumb = document.createElement('canvas');
-        thumb.width = 32;
-        thumb.height = 32;
-        thumb.getContext('2d').drawImage(l.sourceCanvas, 0, 0, 32, 32);
+        thumb.width = 36;
+        thumb.height = 36;
+        thumb.getContext('2d').drawImage(l.sourceCanvas, 0, 0, 36, 36);
         holder.innerHTML = '';
         holder.appendChild(thumb);
       }
     }
   });
 
-  // Bind Layer Item Events
   listEl.querySelectorAll('.layer-item').forEach((el) => {
     el.addEventListener('click', (e) => {
-      if (e.target.closest('.layer-vis') || e.target.closest('.layer-lock')) return;
+      if (e.target.closest('button')) return;
       store.activeLayerId = el.dataset.id;
       emit('stateChange');
     });
-
-    el.addEventListener('dragstart', () => {
-      dragLayerIdx = Number(el.dataset.idx);
-      el.classList.add('dragging');
-    });
+    el.addEventListener('dragstart', () => { dragLayerIdx = Number(el.dataset.idx); el.classList.add('dragging'); });
     el.addEventListener('dragend', () => el.classList.remove('dragging'));
-    el.addEventListener('dragover', (e) => {
-      e.preventDefault();
-      el.classList.add('drag-over');
-    });
+    el.addEventListener('dragover', (e) => { e.preventDefault(); el.classList.add('drag-over'); });
     el.addEventListener('dragleave', () => el.classList.remove('drag-over'));
     el.addEventListener('drop', (e) => {
       e.preventDefault();
       el.classList.remove('drag-over');
       const targetIdx = Number(el.dataset.idx);
-      if (dragLayerIdx !== null && dragLayerIdx !== targetIdx) {
-        reorderLayers(dragLayerIdx, targetIdx);
-      }
+      if (dragLayerIdx !== null && dragLayerIdx !== targetIdx) reorderLayers(dragLayerIdx, targetIdx);
       dragLayerIdx = null;
     });
   });
 
+  listEl.querySelectorAll('.layer-rename').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const l = store.layers.find((x) => x.id === btn.dataset.id);
+      if (!l) return;
+      if (store.activeLayerId !== l.id) {
+        store.activeLayerId = l.id;
+        emit('stateChange');
+        return;
+      }
+      const next = window.prompt('Rename layer:', l.name);
+      if (next !== null) renameLayer(l.id, next);
+    });
+  });
+
+  listEl.querySelectorAll('.layer-up').forEach((btn) => {
+    btn.addEventListener('click', () => moveLayer(btn.dataset.id, 1));
+  });
+  listEl.querySelectorAll('.layer-down').forEach((btn) => {
+    btn.addEventListener('click', () => moveLayer(btn.dataset.id, -1));
+  });
   listEl.querySelectorAll('.layer-vis').forEach((btn) => {
     btn.addEventListener('click', () => {
       const l = store.layers.find((x) => x.id === btn.dataset.id);
       if (l) { l.visible = !l.visible; emit('stateChange'); }
     });
   });
-
   listEl.querySelectorAll('.layer-lock').forEach((btn) => {
     btn.addEventListener('click', () => {
       const l = store.layers.find((x) => x.id === btn.dataset.id);
@@ -887,12 +1159,12 @@ function renderLayersPanel() {
 }
 
 // ============================================================================
-// CONTEXTUAL TOOL PROPERTIES PANEL (DYNAMIC FOR ALL 14 MODULES)
+// CONTEXTUAL TOOL PROPERTIES PANEL (HORIZONTAL PILL STRIPS + TOUCH SLIDERS)
 // ============================================================================
 function sliderRow(id, label, min, max, val, unit = '', step = 1) {
   return `
     <div>
-      <div class="flex justify-between text-[11px] mb-1">
+      <div class="flex justify-between text-[11px] mb-0.5">
         <span class="text-gray-300">${label}</span>
         <span id="${id}_val" class="font-mono text-purple-300">${val}${unit}</span>
       </div>
@@ -921,15 +1193,15 @@ function renderContextualPanel() {
   const active = getActiveLayer();
 
   const toolDef = TOOLS.find((t) => t.id === tool);
-  titleEl.textContent = toolDef ? `${toolDef.label} Options` : 'Properties';
+  titleEl.textContent = toolDef ? `${toolDef.label}` : 'Properties';
 
   if (tool === 'select') {
     container.innerHTML = `
-      <p class="text-gray-400 text-[11px] leading-relaxed">Drag layers on the canvas to position with magnetic center snap-guides. Use corner handles to scale or the top handle to rotate.</p>
-      <div class="grid grid-cols-2 gap-2 pt-1">
-        <button id="btnCenterLayer" class="py-2 px-2.5 rounded-lg bg-studio-bg hover:bg-studio-hover border border-studio-border text-[11px] font-medium">Center on Canvas</button>
-        <button id="btnFitLayerCanvas" class="py-2 px-2.5 rounded-lg bg-studio-bg hover:bg-studio-hover border border-studio-border text-[11px] font-medium">Fit Layer to Bounds</button>
+      <div class="pill-strip">
+        <button id="btnCenterLayer" class="px-3 py-2 rounded-full bg-studio-bg hover:bg-studio-hover border border-studio-border text-[11px] font-medium">Center Layer</button>
+        <button id="btnFitLayerCanvas" class="px-3 py-2 rounded-full bg-studio-bg hover:bg-studio-hover border border-studio-border text-[11px] font-medium">Fit to Bounds</button>
       </div>
+      <p class="text-gray-400 text-[11px]">Pinch with 2 fingers to zoom/pan. Double-tap text layers to edit directly.</p>
     `;
     document.getElementById('btnCenterLayer')?.addEventListener('click', () => {
       if (!active) return;
@@ -948,7 +1220,6 @@ function renderContextualPanel() {
     });
   }
 
-  // 1. CANVAS FIT & SMART BORDERS
   else if (tool === 'fit') {
     const fit = store.doc.fit;
     const ratios = [
@@ -959,45 +1230,31 @@ function renderContextualPanel() {
       { label: '4:3 Classic', w: 1440, h: 1080 }
     ];
     container.innerHTML = `
-      <div>
-        <span class="block text-gray-300 font-medium mb-1.5">Aspect Ratio Presets</span>
-        <div class="grid grid-cols-2 gap-1.5">
-          ${ratios.map((r) => `
-            <button class="fit-ratio-btn py-1.5 px-2 rounded-lg bg-studio-bg hover:bg-studio-hover border border-studio-border text-[11px] text-left flex justify-between" data-w="${r.w}" data-h="${r.h}">
-              <span>${r.label}</span>
-              <span class="text-gray-500 font-mono text-[9px]">${r.w}×${r.h}</span>
-            </button>
-          `).join('')}
-        </div>
+      <div class="pill-strip">
+        ${ratios.map((r) => `
+          <button class="fit-ratio-btn px-3 py-1.5 rounded-full bg-studio-bg hover:bg-studio-hover border border-studio-border text-[11px] font-medium" data-w="${r.w}" data-h="${r.h}">${r.label}</button>
+        `).join('')}
       </div>
 
-      <div>
-        <span class="block text-gray-300 font-medium mb-1.5">Background Fill Mode</span>
-        <div class="grid grid-cols-4 gap-1 bg-studio-bg p-1 rounded-lg border border-studio-border">
-          ${['blur', 'solid', 'gradient', 'transparent'].map((m) => `
-            <button class="fit-mode-btn py-1.5 rounded-md text-[10px] font-semibold capitalize ${fit.mode === m ? 'bg-studio-accent text-white' : 'text-gray-400 hover:text-white'}" data-mode="${m}">${m}</button>
-          `).join('')}
-        </div>
+      <div class="pill-strip">
+        ${['blur', 'solid', 'gradient', 'transparent'].map((m) => `
+          <button class="fit-mode-btn px-3 py-1.5 rounded-full text-[11px] font-semibold capitalize border ${fit.mode === m ? 'border-studio-accent bg-studio-accent text-white' : 'border-studio-border bg-studio-bg text-gray-300'}" data-mode="${m}">${m}</button>
+        `).join('')}
       </div>
 
       ${fit.mode === 'blur' ? `
-        ${sliderRow('fitBlurRange', 'Background Gaussian Blur', 0, 60, fit.blurRadius, 'px')}
+        ${sliderRow('fitBlurRange', 'Background Blur', 0, 60, fit.blurRadius, 'px')}
         ${sliderRow('fitZoomRange', 'Background Zoom', 1.0, 2.0, fit.blurZoom, 'x', 0.05)}
       ` : ''}
 
       ${fit.mode === 'solid' ? `
-        <div class="flex items-center justify-between gap-2">
-          <div class="flex items-center gap-2">
-            <input id="fitSolidColor" type="color" value="${fit.solidColor}" class="studio-color" />
-            <span class="font-mono text-[11px]">${fit.solidColor}</span>
-          </div>
-          <button id="btnFitEyedropper" class="px-2.5 py-1.5 rounded-lg border ${fit.eyedropperActive ? 'border-studio-pink bg-studio-pink/20 text-white' : 'border-studio-border bg-studio-bg text-gray-300'} text-[11px] flex items-center gap-1">
-            <i data-lucide="pipette" class="w-3.5 h-3.5"></i> Eyedropper
+        <div class="flex items-center gap-2 flex-wrap">
+          <input id="fitSolidColor" type="color" value="${fit.solidColor}" class="studio-color" />
+          <button id="btnFitEyedropper" class="px-2.5 py-1.5 rounded-full border ${fit.eyedropperActive ? 'border-studio-pink bg-studio-pink/20 text-white' : 'border-studio-border bg-studio-bg text-gray-300'} text-[11px] flex items-center gap-1">
+            <i data-lucide="pipette" class="w-3.5 h-3.5"></i> Pick
           </button>
-        </div>
-        <div class="flex gap-1.5 pt-1">
           ${['#ffffff', '#0f1115', '#7c3aed', '#ec4899', '#f59e0b', '#10b981'].map((sw) => `
-            <button class="fit-swatch w-6 h-6 rounded-md border border-white/20" style="background:${sw}" data-color="${sw}"></button>
+            <button class="fit-swatch w-7 h-7 rounded-full border border-white/25" style="background:${sw}" data-color="${sw}"></button>
           `).join('')}
         </div>
       ` : ''}
@@ -1005,16 +1262,16 @@ function renderContextualPanel() {
       ${fit.mode === 'gradient' ? `
         <div class="flex items-center gap-2">
           <select id="fitGradType" class="bg-studio-bg border border-studio-border rounded-lg px-2 py-1.5 text-[11px] flex-1">
-            <option value="linear" ${fit.gradType === 'linear' ? 'selected' : ''}>Linear Gradient</option>
-            <option value="radial" ${fit.gradType === 'radial' ? 'selected' : ''}>Radial Gradient</option>
+            <option value="linear" ${fit.gradType === 'linear' ? 'selected' : ''}>Linear</option>
+            <option value="radial" ${fit.gradType === 'radial' ? 'selected' : ''}>Radial</option>
           </select>
           <input id="fitGradC1" type="color" value="${fit.gradColor1}" class="studio-color" />
           <input id="fitGradC2" type="color" value="${fit.gradColor2}" class="studio-color" />
         </div>
-        ${fit.gradType === 'linear' ? sliderRow('fitGradAngle', 'Gradient Angle', 0, 360, fit.gradAngle, '°') : ''}
+        ${fit.gradType === 'linear' ? sliderRow('fitGradAngle', 'Angle', 0, 360, fit.gradAngle, '°') : ''}
       ` : ''}
 
-      ${sliderRow('fitPadRange', 'Inner Padding / Margin', 0, 180, fit.padding, 'px')}
+      ${sliderRow('fitPadRange', 'Inner Padding', 0, 180, fit.padding, 'px')}
       ${sliderRow('fitRadRange', 'Rounded Corners', 0, 160, fit.borderRadius, 'px')}
     `;
 
@@ -1036,73 +1293,54 @@ function renderContextualPanel() {
     bindRange('fitRadRange', 'px', (v) => { fit.borderRadius = v; }, () => pushHistory('Fit Corners'));
     bindRange('fitGradAngle', '°', (v) => { fit.gradAngle = v; }, () => pushHistory('Gradient Angle'));
 
-    document.getElementById('fitSolidColor')?.addEventListener('input', (e) => {
-      fit.solidColor = e.target.value; needsRender = true;
-    });
+    document.getElementById('fitSolidColor')?.addEventListener('input', (e) => { fit.solidColor = e.target.value; needsRender = true; });
     document.getElementById('btnFitEyedropper')?.addEventListener('click', () => {
       fit.eyedropperActive = !fit.eyedropperActive;
       renderContextualPanel();
-      if (fit.eyedropperActive) showToast('Click any pixel on canvas to sample color');
+      if (fit.eyedropperActive) showToast('Tap any pixel to sample color');
     });
     container.querySelectorAll('.fit-swatch').forEach((s) => {
-      s.addEventListener('click', () => {
-        fit.solidColor = s.dataset.color;
-        pushHistory('Swatch Color');
-        renderContextualPanel();
-        needsRender = true;
-      });
+      s.addEventListener('click', () => { fit.solidColor = s.dataset.color; pushHistory('Swatch Color'); renderContextualPanel(); needsRender = true; });
     });
-    document.getElementById('fitGradType')?.addEventListener('change', (e) => {
-      fit.gradType = e.target.value; renderContextualPanel(); needsRender = true;
-    });
+    document.getElementById('fitGradType')?.addEventListener('change', (e) => { fit.gradType = e.target.value; renderContextualPanel(); needsRender = true; });
     document.getElementById('fitGradC1')?.addEventListener('input', (e) => { fit.gradColor1 = e.target.value; needsRender = true; });
     document.getElementById('fitGradC2')?.addEventListener('input', (e) => { fit.gradColor2 = e.target.value; needsRender = true; });
   }
 
-  // 2. TRANSFORM, CROP & RESIZE
   else if (tool === 'crop') {
     const rotDeg = active ? Math.round((active.rotation * 180) / Math.PI) : 0;
     container.innerHTML = `
-      <div>
-        <span class="block text-gray-300 font-medium mb-1.5">Crop Aspect Ratio</span>
-        <div class="grid grid-cols-3 gap-1.5">
-          ${[
-            { l: 'Free', a: null },
-            { l: '1:1', a: 1 },
-            { l: '4:5', a: 0.8 },
-            { l: '9:16', a: 9 / 16 },
-            { l: '16:9', a: 16 / 9 },
-            { l: 'Original', a: store.doc.width / store.doc.height }
-          ].map((p) => `
-            <button class="crop-aspect-btn py-1.5 rounded-lg bg-studio-bg hover:bg-studio-hover border border-studio-border text-[11px]" data-aspect="${p.a ?? ''}">${p.l}</button>
-          `).join('')}
-        </div>
+      <div class="pill-strip">
+        ${[
+          { l: 'Free', a: null }, { l: '1:1', a: 1 }, { l: '4:5', a: 0.8 },
+          { l: '9:16', a: 9 / 16 }, { l: '16:9', a: 16 / 9 }, { l: 'Original', a: store.doc.width / store.doc.height }
+        ].map((p) => `
+          <button class="crop-aspect-btn px-3 py-1.5 rounded-full bg-studio-bg hover:bg-studio-hover border border-studio-border text-[11px] font-medium" data-aspect="${p.a ?? ''}">${p.l}</button>
+        `).join('')}
       </div>
 
       <div class="flex gap-2">
-        <button id="btnApplyCrop" class="flex-1 py-2 rounded-lg bg-studio-accent hover:bg-studio-accentHover text-white font-semibold">Apply Crop</button>
-        <button id="btnCancelCrop" class="px-3 py-2 rounded-lg bg-studio-bg hover:bg-studio-hover border border-studio-border">Cancel</button>
+        <button id="btnApplyCrop" class="flex-1 py-2 rounded-xl bg-studio-accent text-white font-semibold">Apply Crop</button>
+        <button id="btnCancelCrop" class="px-3 py-2 rounded-xl bg-studio-bg border border-studio-border">Cancel</button>
       </div>
 
-      <div class="border-t border-studio-border pt-3 space-y-2.5">
-        ${sliderRow('straightenRange', 'Straighten Angle', -45, 45, Math.max(-45, Math.min(45, rotDeg)), '°')}
-        <div class="grid grid-cols-2 gap-1.5">
-          <button id="btnCropRotL" class="py-1.5 rounded bg-studio-bg hover:bg-studio-hover border border-studio-border text-[11px]">Rotate -90°</button>
-          <button id="btnCropRotR" class="py-1.5 rounded bg-studio-bg hover:bg-studio-hover border border-studio-border text-[11px]">Rotate +90°</button>
-        </div>
+      ${sliderRow('straightenRange', 'Straighten', -45, 45, Math.max(-45, Math.min(45, rotDeg)), '°')}
+
+      <div class="flex gap-1.5">
+        <button id="btnCropRotL" class="flex-1 py-1.5 rounded-lg bg-studio-bg border border-studio-border text-[11px]">-90°</button>
+        <button id="btnCropRotR" class="flex-1 py-1.5 rounded-lg bg-studio-bg border border-studio-border text-[11px]">+90°</button>
       </div>
 
-      <div class="border-t border-studio-border pt-3 space-y-2">
-        <span class="block text-gray-300 font-medium">Canvas Resize (px)</span>
+      <div class="border-t border-studio-border pt-2.5 space-y-2">
         <div class="flex items-center gap-2">
           <input id="resizeWInput" type="number" value="${store.doc.width}" class="w-full bg-studio-bg border border-studio-border rounded-lg px-2 py-1.5 text-xs font-mono" />
           <span class="text-gray-500">×</span>
           <input id="resizeHInput" type="number" value="${store.doc.height}" class="w-full bg-studio-bg border border-studio-border rounded-lg px-2 py-1.5 text-xs font-mono" />
+          <button id="btnExecResize" class="px-3 py-1.5 rounded-lg bg-studio-hover font-semibold shrink-0">Resize</button>
         </div>
         <label class="flex items-center gap-1.5 text-[11px] text-gray-400">
           <input id="resizeLockCheck" type="checkbox" checked class="accent-purple-600" /> Lock Aspect Ratio
         </label>
-        <button id="btnExecResize" class="w-full py-1.5 rounded-lg bg-studio-hover hover:bg-gray-700 font-medium">Apply Resize</button>
       </div>
     `;
 
@@ -1112,47 +1350,40 @@ function renderContextualPanel() {
         const a = b.dataset.aspect ? Number(b.dataset.aspect) : null;
         store.cropBox.aspect = a;
         if (a) {
-          store.cropBox.h = Math.min(store.doc.height - store.cropBox.y, store.cropBox.w / a);
-          store.cropBox.w = store.cropBox.h * a;
+          let w = store.cropBox.w;
+          let h = w / a;
+          if (h > store.doc.height) { h = store.doc.height * 0.85; w = h * a; }
+          if (w > store.doc.width) { w = store.doc.width * 0.85; h = w / a; }
+          store.cropBox.w = Math.max(32, w);
+          store.cropBox.h = Math.max(32, h);
+          store.cropBox.x = (store.doc.width - store.cropBox.w) / 2;
+          store.cropBox.y = (store.doc.height - store.cropBox.h) / 2;
         }
         needsRender = true;
       });
     });
 
     document.getElementById('btnApplyCrop')?.addEventListener('click', applyCropBox);
-    document.getElementById('btnCancelCrop')?.addEventListener('click', () => selectTool('select'));
-
-    bindRange('straightenRange', '°', (deg) => {
-      if (active) active.rotation = (deg * Math.PI) / 180;
-    }, () => pushHistory('Straighten'));
-
-    document.getElementById('btnCropRotL')?.addEventListener('click', () => {
-      if (active) { active.rotation -= Math.PI / 2; pushHistory('Rotate -90°'); needsRender = true; }
-    });
-    document.getElementById('btnCropRotR')?.addEventListener('click', () => {
-      if (active) { active.rotation += Math.PI / 2; pushHistory('Rotate +90°'); needsRender = true; }
-    });
+    document.getElementById('btnCancelCrop')?.addEventListener('click', () => selectTool('select', false));
+    bindRange('straightenRange', '°', (deg) => { if (active) active.rotation = (deg * Math.PI) / 180; }, () => pushHistory('Straighten'));
+    document.getElementById('btnCropRotL')?.addEventListener('click', () => { if (active) { active.rotation -= Math.PI / 2; pushHistory('Rotate -90°'); needsRender = true; } });
+    document.getElementById('btnCropRotR')?.addEventListener('click', () => { if (active) { active.rotation += Math.PI / 2; pushHistory('Rotate +90°'); needsRender = true; } });
 
     const wIn = document.getElementById('resizeWInput');
     const hIn = document.getElementById('resizeHInput');
     const lockChk = document.getElementById('resizeLockCheck');
     const ratio = store.doc.width / store.doc.height;
-    wIn?.addEventListener('input', () => {
-      if (lockChk.checked) hIn.value = Math.round(Number(wIn.value) / ratio);
-    });
-    hIn?.addEventListener('input', () => {
-      if (lockChk.checked) wIn.value = Math.round(Number(hIn.value) * ratio);
-    });
+    wIn?.addEventListener('input', () => { if (lockChk.checked) hIn.value = Math.round(Number(wIn.value) / ratio); });
+    hIn?.addEventListener('input', () => { if (lockChk.checked) wIn.value = Math.round(Number(hIn.value) * ratio); });
     document.getElementById('btnExecResize')?.addEventListener('click', () => {
       resizeDocument(Math.max(32, Number(wIn.value)), Math.max(32, Number(hIn.value)));
       showToast('Resized document');
     });
   }
 
-  // 3. NON-DESTRUCTIVE ADJUSTMENTS & SHARPENING
   else if (tool === 'adjust') {
     if (!active || (active.type !== 'image' && active.type !== 'paint')) {
-      container.innerHTML = `<p class="text-gray-400">Select an image layer to apply pixel adjustments.</p>`;
+      container.innerHTML = `<p class="text-gray-400">Select an image layer to adjust.</p>`;
       return;
     }
     const adj = active.adjustments;
@@ -1163,39 +1394,30 @@ function renderContextualPanel() {
       ['exposure', 'Exposure', -100, 100, ''],
       ['highlights', 'Highlights', -100, 100, ''],
       ['shadows', 'Shadows', -100, 100, ''],
-      ['temperature', 'Temperature (Warm/Cool)', -100, 100, ''],
+      ['temperature', 'Temperature', -100, 100, ''],
       ['tint', 'Tint', -100, 100, ''],
       ['hue', 'Hue Rotate', -180, 180, '°'],
-      ['sharpen', 'Sharpness (Unsharp Mask)', 0, 100, '%'],
+      ['sharpen', 'Sharpness', 0, 100, '%'],
       ['blur', 'Gaussian Blur', 0, 40, 'px'],
       ['vignette', 'Vignette', 0, 100, '%'],
       ['grain', 'Film Grain', 0, 100, '%']
     ];
-
-    container.innerHTML = sliders.map(([key, lbl, min, max, unit]) =>
-      sliderRow(`adj_${key}`, lbl, min, max, adj[key], unit)
-    ).join('');
-
-    sliders.forEach(([key, , , , unit]) => {
-      bindRange(`adj_${key}`, unit, (v) => {
-        active.adjustments[key] = v;
-        active.dirty = true;
-      }, () => pushHistory(`Adjust ${key}`));
+    container.innerHTML = sliders.map(([k, l, mn, mx, u]) => sliderRow(`adj_${k}`, l, mn, mx, adj[k], u)).join('');
+    sliders.forEach(([k, , , , u]) => {
+      bindRange(`adj_${k}`, u, (v) => { active.adjustments[k] = v; active.dirty = true; }, () => pushHistory(`Adjust ${k}`));
     });
   }
 
-  // 4. ONE-CLICK FILTER PRESETS
   else if (tool === 'filters') {
     if (!active || (active.type !== 'image' && active.type !== 'paint')) {
       container.innerHTML = `<p class="text-gray-400">Select an image layer to apply filters.</p>`;
       return;
     }
     container.innerHTML = `
-      <div class="grid grid-cols-2 gap-2">
+      <div class="pill-strip md:grid md:grid-cols-2 md:gap-2">
         ${Object.keys(FILTER_PRESETS).map((name) => `
-          <button class="preset-btn p-2.5 rounded-xl border text-left transition ${active.preset === name ? 'border-studio-pink bg-studio-pink/20 text-white' : 'border-studio-border bg-studio-bg hover:bg-studio-hover text-gray-200'}" data-preset="${name}">
-            <p class="font-semibold text-[11px]">${name}</p>
-            <p class="text-[9px] text-gray-400 mt-0.5">${name === 'Deep-Fried Meme' ? 'Max Sat + Contrast + Sharpen' : 'Non-destructive preset'}</p>
+          <button class="preset-btn px-3.5 py-2.5 rounded-xl border text-left transition ${active.preset === name ? 'border-studio-pink bg-studio-pink/25 text-white' : 'border-studio-border bg-studio-bg hover:bg-studio-hover text-gray-200'}" data-preset="${name}">
+            <p class="font-semibold text-[11px] whitespace-nowrap">${name}</p>
           </button>
         `).join('')}
       </div>
@@ -1213,125 +1435,98 @@ function renderContextualPanel() {
     });
   }
 
-  // 5. CLONE STAMP
   else if (tool === 'clone') {
     const c = store.clone;
     container.innerHTML = `
-      <div class="p-2.5 rounded-lg bg-studio-bg border border-studio-border text-[11px] text-gray-300">
-        <strong class="text-pink-400">Source Point:</strong> <kbd class="px-1.5 py-0.5 bg-studio-panel rounded">Alt + Click</kbd> or drag the pink crosshair reticle directly on the canvas.
-      </div>
+      <p class="text-[11px] text-gray-400">Drag the pink reticle on canvas (or Alt+Click) to set source.</p>
       ${sliderRow('cloneSize', 'Brush Size', 6, 200, c.size, 'px')}
-      ${sliderRow('cloneHard', 'Hardness (Feather)', 0, 100, Math.round(c.hardness * 100), '%')}
+      ${sliderRow('cloneHard', 'Hardness', 0, 100, Math.round(c.hardness * 100), '%')}
       ${sliderRow('cloneOp', 'Opacity', 10, 100, Math.round(c.opacity * 100), '%')}
-      <label class="flex items-center justify-between p-2 rounded-lg bg-studio-bg border border-studio-border cursor-pointer">
-        <span>Aligned Source Offset</span>
+      <label class="flex items-center justify-between p-2 rounded-lg bg-studio-bg border border-studio-border">
+        <span>Aligned Source</span>
         <input id="cloneAligned" type="checkbox" ${c.aligned ? 'checked' : ''} class="accent-purple-600" />
       </label>
     `;
     bindRange('cloneSize', 'px', (v) => { c.size = v; });
     bindRange('cloneHard', '%', (v) => { c.hardness = v / 100; });
     bindRange('cloneOp', '%', (v) => { c.opacity = v / 100; });
-    document.getElementById('cloneAligned')?.addEventListener('change', (e) => {
-      c.aligned = e.target.checked;
-      c.strokeDelta = null;
-    });
+    document.getElementById('cloneAligned')?.addEventListener('change', (e) => { c.aligned = e.target.checked; c.strokeDelta = null; });
   }
 
-  // 6. SMART PATCH / SPOT HEALING
   else if (tool === 'heal') {
     const h = store.heal;
     container.innerHTML = `
-      <p class="text-gray-400 text-[11px]">Paint over blemishes, text, or stray objects to sample surrounding pixels and blend smoothly.</p>
       ${sliderRow('healSize', 'Brush Size', 8, 180, h.size, 'px')}
-      ${sliderRow('healStr', 'Heal Blend Strength', 10, 100, Math.round(h.strength * 100), '%')}
+      ${sliderRow('healStr', 'Strength', 10, 100, Math.round(h.strength * 100), '%')}
     `;
     bindRange('healSize', 'px', (v) => { h.size = v; });
     bindRange('healStr', '%', (v) => { h.strength = v / 100; });
   }
 
-  // 7. MOSAIC / PIXELATE BRUSH
   else if (tool === 'mosaic') {
     const m = store.mosaic;
     container.innerHTML = `
-      <p class="text-gray-400 text-[11px]">Brush over faces, usernames, or sensitive details to censor with crisp pixel blocks.</p>
       ${sliderRow('mosSize', 'Brush Size', 10, 200, m.size, 'px')}
-      ${sliderRow('mosBlock', 'Pixel Block Size', 4, 48, m.blockSize, 'px')}
+      ${sliderRow('mosBlock', 'Block Size', 4, 48, m.blockSize, 'px')}
     `;
     bindRange('mosSize', 'px', (v) => { m.size = v; });
     bindRange('mosBlock', 'px', (v) => { m.blockSize = v; });
   }
 
-  // 8. SELECTIVE BLUR & RADIAL TILT-SHIFT
   else if (tool === 'blur') {
     const sb = store.selectiveBlur;
     const ts = store.doc.tiltShift;
     container.innerHTML = `
-      <div class="grid grid-cols-2 gap-1 bg-studio-bg p-1 rounded-lg border border-studio-border">
-        <button id="btnBlurModeBrush" class="py-1.5 rounded-md text-[11px] font-semibold ${sb.mode === 'brush' ? 'bg-studio-accent text-white' : 'text-gray-400'}">Blur Brush</button>
-        <button id="btnBlurModeTilt" class="py-1.5 rounded-md text-[11px] font-semibold ${sb.mode === 'tiltshift' ? 'bg-studio-accent text-white' : 'text-gray-400'}">Radial Tilt-Shift</button>
+      <div class="pill-strip">
+        <button id="btnBlurModeBrush" class="px-3 py-1.5 rounded-full text-[11px] font-semibold border ${sb.mode === 'brush' ? 'border-studio-accent bg-studio-accent text-white' : 'border-studio-border bg-studio-bg text-gray-300'}">Blur Brush</button>
+        <button id="btnBlurModeTilt" class="px-3 py-1.5 rounded-full text-[11px] font-semibold border ${sb.mode === 'tiltshift' ? 'border-studio-accent bg-studio-accent text-white' : 'border-studio-border bg-studio-bg text-gray-300'}">Tilt-Shift Ring</button>
+        ${sb.mode === 'brush' ? `
+          <button id="btnBlurTypeGauss" class="px-3 py-1.5 rounded-full text-[11px] border ${sb.blurType === 'gaussian' ? 'border-studio-pink bg-studio-pink/20 text-white' : 'border-studio-border bg-studio-bg text-gray-300'}">Gaussian</button>
+          <button id="btnBlurTypeMotion" class="px-3 py-1.5 rounded-full text-[11px] border ${sb.blurType === 'motion' ? 'border-studio-pink bg-studio-pink/20 text-white' : 'border-studio-border bg-studio-bg text-gray-300'}">Motion</button>
+        ` : ''}
       </div>
 
       ${sb.mode === 'brush' ? `
-        <div class="grid grid-cols-2 gap-1.5">
-          <button id="btnBlurTypeGauss" class="py-1.5 rounded-lg border text-[11px] ${sb.blurType === 'gaussian' ? 'border-studio-pink bg-studio-pink/20' : 'border-studio-border bg-studio-bg'}">Gaussian Blur</button>
-          <button id="btnBlurTypeMotion" class="py-1.5 rounded-lg border text-[11px] ${sb.blurType === 'motion' ? 'border-studio-pink bg-studio-pink/20' : 'border-studio-border bg-studio-bg'}">Motion Blur</button>
-        </div>
         ${sliderRow('sbSize', 'Brush Size', 10, 220, sb.size, 'px')}
-        ${sliderRow('sbInt', 'Blur Intensity', 2, 40, sb.intensity, 'px')}
-        <label class="flex items-center justify-between p-2 rounded-lg bg-studio-bg border border-studio-border cursor-pointer">
-          <span>Eraser Mode (Refine Edges)</span>
+        ${sliderRow('sbInt', 'Intensity', 2, 40, sb.intensity, 'px')}
+        <label class="flex items-center justify-between p-2 rounded-lg bg-studio-bg border border-studio-border">
+          <span>Eraser Mode</span>
           <input id="sbEraser" type="checkbox" ${sb.eraser ? 'checked' : ''} class="accent-pink-500" />
         </label>
       ` : `
-        <p class="text-gray-400 text-[11px]">Drag the center dot or inner ring handle on the canvas to focus the sharp zone.</p>
         ${sliderRow('tsRad', 'Focal Radius', 40, 600, Math.round(ts.radius), 'px')}
-        ${sliderRow('tsFeath', 'Edge Feathering', 20, 400, Math.round(ts.feather), 'px')}
-        ${sliderRow('tsBlur', 'Blur Intensity', 0, 40, ts.blur, 'px')}
-        <button id="btnDisableTilt" class="w-full py-1.5 rounded-lg bg-studio-bg hover:bg-studio-hover border border-studio-border text-rose-400">Turn Off Tilt-Shift</button>
+        ${sliderRow('tsFeath', 'Feathering', 20, 400, Math.round(ts.feather), 'px')}
+        ${sliderRow('tsBlur', 'Blur', 0, 40, ts.blur, 'px')}
+        <button id="btnDisableTilt" class="w-full py-1.5 rounded-lg bg-studio-bg border border-studio-border text-rose-400">Turn Off Tilt-Shift</button>
       `}
     `;
 
-    document.getElementById('btnBlurModeBrush')?.addEventListener('click', () => {
-      sb.mode = 'brush'; renderContextualPanel(); needsRender = true;
-    });
+    document.getElementById('btnBlurModeBrush')?.addEventListener('click', () => { sb.mode = 'brush'; renderContextualPanel(); needsRender = true; });
     document.getElementById('btnBlurModeTilt')?.addEventListener('click', () => {
-      sb.mode = 'tiltshift';
-      ts.enabled = true;
-      ts.x = store.doc.width / 2;
-      ts.y = store.doc.height / 2;
-      renderContextualPanel();
-      needsRender = true;
+      sb.mode = 'tiltshift'; ts.enabled = true; ts.x = store.doc.width / 2; ts.y = store.doc.height / 2;
+      renderContextualPanel(); needsRender = true;
     });
-
     document.getElementById('btnBlurTypeGauss')?.addEventListener('click', () => { sb.blurType = 'gaussian'; renderContextualPanel(); });
     document.getElementById('btnBlurTypeMotion')?.addEventListener('click', () => { sb.blurType = 'motion'; renderContextualPanel(); });
     document.getElementById('sbEraser')?.addEventListener('change', (e) => { sb.eraser = e.target.checked; });
     bindRange('sbSize', 'px', (v) => { sb.size = v; });
     bindRange('sbInt', 'px', (v) => { sb.intensity = v; });
-
     bindRange('tsRad', 'px', (v) => { ts.radius = v; });
     bindRange('tsFeath', 'px', (v) => { ts.feather = v; });
     bindRange('tsBlur', 'px', (v) => { ts.blur = v; });
-    document.getElementById('btnDisableTilt')?.addEventListener('click', () => {
-      ts.enabled = false; sb.mode = 'brush'; renderContextualPanel(); needsRender = true;
-    });
+    document.getElementById('btnDisableTilt')?.addEventListener('click', () => { ts.enabled = false; sb.mode = 'brush'; renderContextualPanel(); needsRender = true; });
   }
 
-  // 9. LIQUIFY / MEME WARP
   else if (tool === 'liquify') {
     const lq = store.liquify;
     container.innerHTML = `
-      <div class="grid grid-cols-3 gap-1 bg-studio-bg p-1 rounded-lg border border-studio-border">
-        ${[
-          { id: 'push', label: 'Push' },
-          { id: 'bloat', label: 'Bloat' },
-          { id: 'pucker', label: 'Pucker' }
-        ].map((m) => `
-          <button class="lq-mode-btn py-1.5 rounded-md text-[11px] font-semibold ${lq.mode === m.id ? 'bg-studio-accent text-white' : 'text-gray-400'}" data-mode="${m.id}">${m.label}</button>
+      <div class="pill-strip">
+        ${[{ id: 'push', l: 'Push' }, { id: 'bloat', l: 'Bloat / Expand' }, { id: 'pucker', l: 'Pucker / Shrink' }].map((m) => `
+          <button class="lq-mode-btn px-3.5 py-1.5 rounded-full text-[11px] font-semibold border ${lq.mode === m.id ? 'border-studio-accent bg-studio-accent text-white' : 'border-studio-border bg-studio-bg text-gray-300'}" data-mode="${m.id}">${m.l}</button>
         `).join('')}
       </div>
-      ${sliderRow('lqSize', 'Warp Brush Size', 20, 260, lq.size, 'px')}
-      ${sliderRow('lqStr', 'Deformation Strength', 10, 100, Math.round(lq.strength * 100), '%')}
+      ${sliderRow('lqSize', 'Brush Size', 20, 260, lq.size, 'px')}
+      ${sliderRow('lqStr', 'Strength', 10, 100, Math.round(lq.strength * 100), '%')}
     `;
     container.querySelectorAll('.lq-mode-btn').forEach((b) => {
       b.addEventListener('click', () => { lq.mode = b.dataset.mode; renderContextualPanel(); });
@@ -1340,54 +1535,45 @@ function renderContextualPanel() {
     bindRange('lqStr', '%', (v) => { lq.strength = v / 100; });
   }
 
-  // 10. CUTOUT, BACKGROUND ERASER & STICKER MAKER
   else if (tool === 'cutout') {
     const co = store.cutout;
     const stickers = getSavedStickers();
     container.innerHTML = `
-      <div class="grid grid-cols-2 gap-1.5">
+      <div class="pill-strip">
         ${[
-          { id: 'erase', label: 'Brush Eraser' },
-          { id: 'restore', label: 'Restore Mask' },
-          { id: 'wand', label: 'Magic Wand' },
-          { id: 'lasso', label: 'Freehand Lasso' }
+          { id: 'erase', l: 'Eraser' }, { id: 'restore', l: 'Restore' },
+          { id: 'wand', l: 'Magic Wand' }, { id: 'lasso', l: 'Lasso' }
         ].map((m) => `
-          <button class="co-mode-btn py-1.5 rounded-lg border text-[11px] font-medium ${co.mode === m.id ? 'border-studio-pink bg-studio-pink/20 text-white' : 'border-studio-border bg-studio-bg text-gray-300'}" data-mode="${m.id}">${m.label}</button>
+          <button class="co-mode-btn px-3 py-1.5 rounded-full border text-[11px] font-medium ${co.mode === m.id ? 'border-studio-pink bg-studio-pink/25 text-white' : 'border-studio-border bg-studio-bg text-gray-300'}" data-mode="${m.id}">${m.l}</button>
         `).join('')}
       </div>
 
       ${(co.mode === 'erase' || co.mode === 'restore') ? `
-        <p class="text-gray-400 text-[11px]">Non-destructive alpha mask editing. Switch to Restore anytime to bring pixels back.</p>
         ${sliderRow('coSize', 'Brush Size', 6, 200, co.size, 'px')}
         ${sliderRow('coHard', 'Hardness', 0, 100, Math.round(co.hardness * 100), '%')}
       ` : ''}
 
       ${co.mode === 'wand' ? `
-        <p class="text-gray-400 text-[11px]">Click any background color on the image to remove matching connected pixels.</p>
-        ${sliderRow('coTol', 'Color Tolerance', 5, 140, co.tolerance, '')}
+        ${sliderRow('coTol', 'Tolerance', 5, 140, co.tolerance, '')}
         ${sliderRow('coFeath', 'Edge Feather', 0, 15, co.feather, 'px')}
       ` : ''}
 
       ${co.mode === 'lasso' ? `
-        <p class="text-gray-400 text-[11px]">Draw a closed loop around a subject on the canvas, then isolate or save as a sticker.</p>
-        <div class="flex gap-1.5">
-          <button id="btnLassoLayer" class="flex-1 py-2 rounded-lg bg-studio-accent text-white font-semibold">Cut to Layer</button>
-          <button id="btnLassoSticker" class="flex-1 py-2 rounded-lg bg-studio-pink text-white font-semibold">Save Sticker</button>
+        <div class="flex gap-2">
+          <button id="btnLassoLayer" class="flex-1 py-2 rounded-xl bg-studio-accent text-white font-semibold">Cut to Layer</button>
+          <button id="btnLassoSticker" class="flex-1 py-2 rounded-xl bg-studio-pink text-white font-semibold">Save Sticker</button>
         </div>
       ` : ''}
 
-      <div class="border-t border-studio-border pt-2.5">
-        <span class="block text-gray-300 font-semibold mb-1.5">My Stickers (${stickers.length})</span>
-        ${stickers.length === 0 ? `<p class="text-[11px] text-gray-500">Use Freehand Lasso + "Save Sticker" to build your personal sticker tray.</p>` : `
-          <div class="grid grid-cols-4 gap-1.5 max-h-32 overflow-y-auto">
-            ${stickers.map((s) => `
-              <button class="sticker-place-btn aspect-square rounded-lg checker-bg border border-studio-border hover:border-studio-pink p-1 overflow-hidden" data-url="${s.dataUrl}">
-                <img src="${s.dataUrl}" class="w-full h-full object-contain" />
-              </button>
-            `).join('')}
-          </div>
-        `}
-      </div>
+      ${stickers.length > 0 ? `
+        <div class="pill-strip pt-1">
+          ${stickers.map((s) => `
+            <button class="sticker-place-btn w-12 h-12 rounded-xl checker-bg border border-studio-border hover:border-studio-pink p-1 overflow-hidden" data-url="${s.dataUrl}">
+              <img src="${s.dataUrl}" class="w-full h-full object-contain" />
+            </button>
+          `).join('')}
+        </div>
+      ` : ''}
     `;
 
     container.querySelectorAll('.co-mode-btn').forEach((b) => {
@@ -1397,100 +1583,71 @@ function renderContextualPanel() {
     bindRange('coHard', '%', (v) => { co.hardness = v / 100; });
     bindRange('coTol', '', (v) => { co.tolerance = v; });
     bindRange('coFeath', 'px', (v) => { co.feather = v; });
-
-    document.getElementById('btnLassoLayer')?.addEventListener('click', () => {
-      if (!executeLassoCutout(false)) showToast('Draw a lasso loop on the canvas first');
-    });
-    document.getElementById('btnLassoSticker')?.addEventListener('click', () => {
-      if (executeLassoCutout(true)) showToast('Saved to My Stickers!');
-      else showToast('Draw a lasso loop on the canvas first');
-    });
+    document.getElementById('btnLassoLayer')?.addEventListener('click', () => { if (!executeLassoCutout(false)) showToast('Draw a lasso loop first'); });
+    document.getElementById('btnLassoSticker')?.addEventListener('click', () => { if (executeLassoCutout(true)) showToast('Saved sticker!'); else showToast('Draw a lasso loop first'); });
     container.querySelectorAll('.sticker-place-btn').forEach((b) => {
       b.addEventListener('click', () => placeStickerFromDataUrl(b.dataset.url));
     });
   }
 
-  // 11. MEME & TYPOGRAPHY STUDIO (ARABIC + ENGLISH + MEME GENERATORS + COLLAGE)
   else if (tool === 'text') {
     const tp = active?.type === 'text' ? active.textProps : null;
     container.innerHTML = `
-      <div class="space-y-1.5">
-        <span class="block text-gray-300 font-semibold">Quick Meme Generators</span>
-        <div class="grid grid-cols-2 gap-1.5">
-          <button id="btnNewTextLayer" class="py-1.5 px-2 rounded-lg bg-studio-accent hover:bg-studio-accentHover text-white font-semibold">+ Add Text</button>
-          <button id="btnGenClassicMeme" class="py-1.5 px-2 rounded-lg bg-studio-bg hover:bg-studio-hover border border-studio-border">Classic Top/Bottom</button>
-          <button id="btnGenCaptionLight" class="py-1.5 px-2 rounded-lg bg-studio-bg hover:bg-studio-hover border border-studio-border">White Caption Header</button>
-          <button id="btnGenCaptionDark" class="py-1.5 px-2 rounded-lg bg-studio-bg hover:bg-studio-hover border border-studio-border">Dark Caption Header</button>
-        </div>
-        <div class="grid grid-cols-2 gap-1.5 pt-1">
-          <button id="btnCollageSide" class="py-1.5 px-2 rounded-lg bg-studio-bg hover:bg-studio-hover border border-studio-border text-[10px]">Side-by-Side Collage</button>
-          <button id="btnCollageStack" class="py-1.5 px-2 rounded-lg bg-studio-bg hover:bg-studio-hover border border-studio-border text-[10px]">Top-Bottom Collage</button>
-        </div>
+      <div class="pill-strip">
+        <button id="btnNewTextLayer" class="px-3 py-1.5 rounded-full bg-studio-accent text-white font-semibold text-[11px]">+ Text</button>
+        <button id="btnGenClassicMeme" class="px-3 py-1.5 rounded-full bg-studio-bg border border-studio-border text-[11px]">Classic Meme</button>
+        <button id="btnGenCaptionLight" class="px-3 py-1.5 rounded-full bg-studio-bg border border-studio-border text-[11px]">White Caption</button>
+        <button id="btnGenCaptionDark" class="px-3 py-1.5 rounded-full bg-studio-bg border border-studio-border text-[11px]">Dark Caption</button>
+        <button id="btnCollageSide" class="px-3 py-1.5 rounded-full bg-studio-bg border border-studio-border text-[11px]">Side Collage</button>
+        <button id="btnCollageStack" class="px-3 py-1.5 rounded-full bg-studio-bg border border-studio-border text-[11px]">Stack Collage</button>
       </div>
 
       ${tp ? `
-        <div class="border-t border-studio-border pt-3 space-y-2.5">
-          <textarea id="txtContent" rows="2" dir="auto" placeholder="Type English or Arabic text..." class="w-full bg-studio-bg border border-studio-border rounded-lg p-2 text-xs text-white focus:outline-none focus:border-studio-accent">${tp.text}</textarea>
+        <div class="space-y-2.5 pt-1">
+          <textarea id="txtContent" rows="2" dir="auto" placeholder="Type Arabic or English..." class="w-full bg-studio-bg border border-studio-border rounded-lg p-2 text-xs text-white focus:outline-none focus:border-studio-accent">${tp.text}</textarea>
 
-          <select id="txtFont" class="w-full bg-studio-bg border border-studio-border rounded-lg px-2 py-1.5 text-xs">
-            ${AVAILABLE_FONTS.map((f) => `<option value="${f.value}" ${tp.fontFamily === f.value ? 'selected' : ''}>${f.label}</option>`).join('')}
-          </select>
-
-          <div class="flex items-center gap-1">
-            <button id="btnTxtBold" class="px-2.5 py-1 rounded border ${tp.bold ? 'border-studio-accent bg-studio-accent/25' : 'border-studio-border bg-studio-bg'} font-bold">B</button>
-            <button id="btnTxtItalic" class="px-2.5 py-1 rounded border ${tp.italic ? 'border-studio-accent bg-studio-accent/25' : 'border-studio-border bg-studio-bg'} italic">I</button>
-            <button data-align="left" class="txt-align-btn flex-1 py-1 rounded border ${tp.align === 'left' ? 'border-studio-accent bg-studio-accent/25' : 'border-studio-border bg-studio-bg'}">L</button>
-            <button data-align="center" class="txt-align-btn flex-1 py-1 rounded border ${tp.align === 'center' ? 'border-studio-accent bg-studio-accent/25' : 'border-studio-border bg-studio-bg'}">C</button>
-            <button data-align="right" class="txt-align-btn flex-1 py-1 rounded border ${tp.align === 'right' ? 'border-studio-accent bg-studio-accent/25' : 'border-studio-border bg-studio-bg'}">R</button>
+          <div class="pill-strip">
+            ${AVAILABLE_FONTS.map((f) => `
+              <button class="txt-font-pill px-3 py-1.5 rounded-full border text-[11px] font-semibold ${tp.fontFamily === f.value ? 'border-studio-pink bg-studio-pink/25 text-white' : 'border-studio-border bg-studio-bg text-gray-300'}" data-font="${f.value}" style="font-family:'${f.value}',sans-serif">${f.value}</button>
+            `).join('')}
           </div>
 
-          ${sliderRow('txtSize', 'Font Size', 14, 220, tp.fontSize, 'px')}
-          ${sliderRow('txtSpacing', 'Letter Spacing', -4, 30, tp.letterSpacing, 'px')}
+          <div class="flex items-center gap-1.5">
+            <button id="btnTxtBold" class="w-9 h-8 rounded-lg border ${tp.bold ? 'border-studio-accent bg-studio-accent/25' : 'border-studio-border bg-studio-bg'} font-bold">B</button>
+            <button id="btnTxtItalic" class="w-9 h-8 rounded-lg border ${tp.italic ? 'border-studio-accent bg-studio-accent/25' : 'border-studio-border bg-studio-bg'} italic">I</button>
+            <button data-align="left" class="txt-align-btn flex-1 h-8 rounded-lg border ${tp.align === 'left' ? 'border-studio-accent bg-studio-accent/25' : 'border-studio-border bg-studio-bg'}">L</button>
+            <button data-align="center" class="txt-align-btn flex-1 h-8 rounded-lg border ${tp.align === 'center' ? 'border-studio-accent bg-studio-accent/25' : 'border-studio-border bg-studio-bg'}">C</button>
+            <button data-align="right" class="txt-align-btn flex-1 h-8 rounded-lg border ${tp.align === 'right' ? 'border-studio-accent bg-studio-accent/25' : 'border-studio-border bg-studio-bg'}">R</button>
+            <input id="txtColor" type="color" value="${tp.color}" title="Text Fill" class="studio-color" />
+            <input id="txtStrokeColor" type="color" value="${tp.strokeColor}" title="Outline Color" class="studio-color" />
+          </div>
+
+          ${sliderRow('txtSize', 'Size', 14, 220, tp.fontSize, 'px')}
+          ${sliderRow('txtStrokeW', 'Outline', 0, 24, tp.strokeWidth, 'px')}
+          ${sliderRow('txtShadow', 'Shadow', 0, 30, tp.shadowBlur, 'px')}
+          ${sliderRow('txtSpacing', 'Spacing', -4, 30, tp.letterSpacing, 'px')}
           ${sliderRow('txtLineH', 'Line Height', 0.8, 2.2, tp.lineHeight, 'x', 0.05)}
 
-          <div class="flex items-center justify-between">
-            <div class="flex items-center gap-1.5">
-              <input id="txtColor" type="color" value="${tp.color}" class="studio-color" />
-              <span>Fill</span>
-            </div>
-            <div class="flex items-center gap-1.5">
-              <input id="txtStrokeColor" type="color" value="${tp.strokeColor}" class="studio-color" />
-              <span>Outline</span>
-            </div>
-          </div>
-
-          ${sliderRow('txtStrokeW', 'Outline Thickness', 0, 24, tp.strokeWidth, 'px')}
-          ${sliderRow('txtShadow', 'Drop Shadow', 0, 30, tp.shadowBlur, 'px')}
-
-          <div class="p-2 rounded-lg bg-studio-bg border border-studio-border space-y-2">
-            <label class="flex items-center justify-between cursor-pointer">
-              <span class="font-medium">Highlight Pill Box</span>
+          <div class="flex items-center justify-between p-2 rounded-lg bg-studio-bg border border-studio-border">
+            <label class="flex items-center gap-2 cursor-pointer">
               <input id="txtPillCheck" type="checkbox" ${tp.pillBg ? 'checked' : ''} class="accent-pink-500" />
+              <span>Highlight Pill Box</span>
             </label>
-            ${tp.pillBg ? `
-              <div class="flex items-center justify-between">
-                <span class="text-gray-400">Pill Color</span>
-                <input id="txtPillColor" type="color" value="${tp.pillColor}" class="studio-color" />
-              </div>
-              ${sliderRow('txtPillRad', 'Pill Corner Radius', 0, 48, tp.pillRadius, 'px')}
-            ` : ''}
+            ${tp.pillBg ? `<input id="txtPillColor" type="color" value="${tp.pillColor}" class="studio-color" />` : ''}
           </div>
+          ${tp.pillBg ? sliderRow('txtPillRad', 'Pill Radius', 0, 48, tp.pillRadius, 'px') : ''}
         </div>
       ` : ''}
     `;
 
     document.getElementById('btnNewTextLayer')?.addEventListener('click', () => addTextLayer({ text: 'EDIT ME' }));
     document.getElementById('btnGenClassicMeme')?.addEventListener('click', () => generateClassicMeme());
-    document.getElementById('btnGenCaptionLight')?.addEventListener('click', () => generateModernCaptionHeader('When the client-side editor runs at 60fps 🚀', false));
-    document.getElementById('btnGenCaptionDark')?.addEventListener('click', () => generateModernCaptionHeader('Dark mode studio mode activated ✨', true));
+    document.getElementById('btnGenCaptionLight')?.addEventListener('click', () => generateModernCaptionHeader('Client-side 60fps meme studio 🚀', false));
+    document.getElementById('btnGenCaptionDark')?.addEventListener('click', () => generateModernCaptionHeader('Dark mode activated ✨', true));
 
     const inputCollage = document.getElementById('fileInputCollage');
-    document.getElementById('btnCollageSide')?.addEventListener('click', () => {
-      inputCollage.dataset.layout = 'side-by-side'; inputCollage.click();
-    });
-    document.getElementById('btnCollageStack')?.addEventListener('click', () => {
-      inputCollage.dataset.layout = 'top-bottom'; inputCollage.click();
-    });
+    document.getElementById('btnCollageSide')?.addEventListener('click', () => { inputCollage.dataset.layout = 'side-by-side'; inputCollage.click(); });
+    document.getElementById('btnCollageStack')?.addEventListener('click', () => { inputCollage.dataset.layout = 'top-bottom'; inputCollage.click(); });
 
     if (tp) {
       const txtEl = document.getElementById('txtContent');
@@ -1501,15 +1658,11 @@ function renderContextualPanel() {
       });
       txtEl.addEventListener('change', () => { renderLayersPanel(); pushHistory('Edit Text'); });
 
-      document.getElementById('txtFont').addEventListener('change', (e) => {
-        tp.fontFamily = e.target.value; pushHistory('Change Font'); needsRender = true;
+      container.querySelectorAll('.txt-font-pill').forEach((b) => {
+        b.addEventListener('click', () => { tp.fontFamily = b.dataset.font; pushHistory('Font'); renderContextualPanel(); needsRender = true; });
       });
-      document.getElementById('btnTxtBold').addEventListener('click', () => {
-        tp.bold = !tp.bold; renderContextualPanel(); needsRender = true;
-      });
-      document.getElementById('btnTxtItalic').addEventListener('click', () => {
-        tp.italic = !tp.italic; renderContextualPanel(); needsRender = true;
-      });
+      document.getElementById('btnTxtBold').addEventListener('click', () => { tp.bold = !tp.bold; renderContextualPanel(); needsRender = true; });
+      document.getElementById('btnTxtItalic').addEventListener('click', () => { tp.italic = !tp.italic; renderContextualPanel(); needsRender = true; });
       container.querySelectorAll('.txt-align-btn').forEach((b) => {
         b.addEventListener('click', () => { tp.align = b.dataset.align; renderContextualPanel(); needsRender = true; });
       });
@@ -1523,39 +1676,29 @@ function renderContextualPanel() {
 
       document.getElementById('txtColor').addEventListener('input', (e) => { tp.color = e.target.value; needsRender = true; });
       document.getElementById('txtStrokeColor').addEventListener('input', (e) => { tp.strokeColor = e.target.value; needsRender = true; });
-      document.getElementById('txtPillCheck').addEventListener('change', (e) => {
-        tp.pillBg = e.target.checked; renderContextualPanel(); needsRender = true;
-      });
+      document.getElementById('txtPillCheck').addEventListener('change', (e) => { tp.pillBg = e.target.checked; renderContextualPanel(); needsRender = true; });
       document.getElementById('txtPillColor')?.addEventListener('input', (e) => { tp.pillColor = e.target.value; needsRender = true; });
     }
   }
 
-  // 12. FREEHAND DRAWING BRUSHES
   else if (tool === 'draw') {
     const b = store.brush;
     container.innerHTML = `
-      <div class="grid grid-cols-2 gap-1.5">
+      <div class="pill-strip">
         ${[
-          { id: 'pen', label: 'Standard Pen' },
-          { id: 'airbrush', label: 'Soft Airbrush' },
-          { id: 'highlighter', label: 'Highlighter' },
-          { id: 'neon', label: 'Neon Glow' }
+          { id: 'pen', l: 'Pen' }, { id: 'airbrush', l: 'Airbrush' },
+          { id: 'highlighter', l: 'Highlighter' }, { id: 'neon', l: 'Neon Glow' }
         ].map((st) => `
-          <button class="draw-style-btn py-1.5 rounded-lg border text-[11px] font-medium ${b.drawStyle === st.id ? 'border-studio-pink bg-studio-pink/20 text-white' : 'border-studio-border bg-studio-bg text-gray-300'}" data-style="${st.id}">${st.label}</button>
+          <button class="draw-style-btn px-3 py-1.5 rounded-full border text-[11px] font-medium ${b.drawStyle === st.id ? 'border-studio-pink bg-studio-pink/25 text-white' : 'border-studio-border bg-studio-bg text-gray-300'}" data-style="${st.id}">${st.l}</button>
         `).join('')}
       </div>
-      ${sliderRow('drawSize', 'Brush Size', 2, 140, b.size, 'px')}
+      ${sliderRow('drawSize', 'Size', 2, 140, b.size, 'px')}
       ${sliderRow('drawOp', 'Opacity', 10, 100, Math.round(b.opacity * 100), '%')}
-      <div class="flex items-center justify-between pt-1">
-        <div class="flex items-center gap-2">
-          <input id="drawColor" type="color" value="${b.color}" class="studio-color" />
-          <span class="font-mono text-[11px]">${b.color}</span>
-        </div>
-        <div class="flex gap-1">
-          ${['#ec4899', '#7c3aed', '#ef4444', '#facc15', '#22c55e', '#ffffff'].map((sw) => `
-            <button class="draw-swatch w-5 h-5 rounded border border-white/20" style="background:${sw}" data-color="${sw}"></button>
-          `).join('')}
-        </div>
+      <div class="flex items-center gap-2 flex-wrap">
+        <input id="drawColor" type="color" value="${b.color}" class="studio-color" />
+        ${TEXT_SWATCHES.map((sw) => `
+          <button class="draw-swatch w-7 h-7 rounded-full border border-white/25" style="background:${sw}" data-color="${sw}"></button>
+        `).join('')}
       </div>
     `;
     container.querySelectorAll('.draw-style-btn').forEach((btn) => {
@@ -1569,37 +1712,29 @@ function renderContextualPanel() {
     });
   }
 
-  // 13. CALLOUT SHAPES
   else if (tool === 'shapes') {
     const sp = active?.type === 'shape' ? active.shapeProps : null;
     container.innerHTML = `
-      <div class="grid grid-cols-3 gap-1.5">
+      <div class="pill-strip">
         ${[
-          { id: 'arrow', label: 'Arrow' },
-          { id: 'circle', label: 'Circle' },
-          { id: 'rect', label: 'Rectangle' },
-          { id: 'speech', label: 'Speech' },
-          { id: 'starburst', label: 'Starburst' }
+          { id: 'arrow', l: 'Arrow' }, { id: 'circle', l: 'Circle' },
+          { id: 'rect', l: 'Rect' }, { id: 'speech', l: 'Speech' }, { id: 'starburst', l: 'Starburst' }
         ].map((sh) => `
-          <button class="add-shape-btn py-2 rounded-lg bg-studio-bg hover:bg-studio-hover border border-studio-border text-[11px] font-medium" data-shape="${sh.id}">+ ${sh.label}</button>
+          <button class="add-shape-btn px-3 py-1.5 rounded-full bg-studio-bg hover:bg-studio-hover border border-studio-border text-[11px] font-medium" data-shape="${sh.id}">+ ${sh.l}</button>
         `).join('')}
       </div>
 
       ${sp ? `
-        <div class="border-t border-studio-border pt-3 space-y-2.5">
-          <div class="flex items-center justify-between">
-            <label class="flex items-center gap-1.5">
-              <input id="shpFillChk" type="checkbox" ${sp.fillEnabled ? 'checked' : ''} class="accent-purple-600" />
-              <span>Fill Color</span>
-            </label>
-            <input id="shpFillCol" type="color" value="${sp.fillColor}" class="studio-color" />
-          </div>
-          <div class="flex items-center justify-between">
-            <span>Stroke Color</span>
-            <input id="shpStrokeCol" type="color" value="${sp.strokeColor}" class="studio-color" />
-          </div>
-          ${sliderRow('shpStrokeW', 'Stroke Width', 0, 32, sp.strokeWidth, 'px')}
+        <div class="flex items-center justify-between gap-2 pt-1">
+          <label class="flex items-center gap-1.5">
+            <input id="shpFillChk" type="checkbox" ${sp.fillEnabled ? 'checked' : ''} class="accent-purple-600" />
+            <span>Fill</span>
+          </label>
+          <input id="shpFillCol" type="color" value="${sp.fillColor}" class="studio-color" />
+          <span class="text-gray-400">Stroke</span>
+          <input id="shpStrokeCol" type="color" value="${sp.strokeColor}" class="studio-color" />
         </div>
+        ${sliderRow('shpStrokeW', 'Stroke Width', 0, 32, sp.strokeWidth, 'px')}
       ` : ''}
     `;
 
@@ -1665,9 +1800,9 @@ async function copyCompositeToClipboard() {
     const out = renderFullResExportCanvas();
     const blob = await new Promise((res) => out.toBlob(res, 'image/png'));
     await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
-    showToast('Copied full-res PNG to clipboard!');
+    showToast('Copied PNG to clipboard!');
   } catch {
-    showToast('Clipboard blocked — use Download in Export');
+    showToast('Clipboard blocked — use Download');
   }
 }
 
@@ -1755,12 +1890,12 @@ function bindKeyboardShortcuts() {
     }
 
     const key = e.key.toLowerCase();
-    if (key === 'v') selectTool('select');
-    else if (key === 'b') selectTool('draw');
-    else if (key === 's') selectTool('clone');
-    else if (key === 'e') selectTool('cutout');
-    else if (key === 't') selectTool('text');
-    else if (key === 'c') selectTool('crop');
+    if (key === 'v') selectTool('select', false);
+    else if (key === 'b') selectTool('draw', false);
+    else if (key === 's') selectTool('clone', false);
+    else if (key === 'e') selectTool('cutout', false);
+    else if (key === 't') selectTool('text', false);
+    else if (key === 'c') selectTool('crop', false);
     else if (key === '[' || key === ']') {
       const delta = key === ']' ? 8 : -8;
       store.brush.size = Math.max(4, Math.min(240, store.brush.size + delta));

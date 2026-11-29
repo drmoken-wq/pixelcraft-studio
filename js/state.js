@@ -1,4 +1,5 @@
 import { DEFAULT_ADJUSTMENTS } from './filters.js';
+import { drawSingleLayer } from './renderer.js';
 
 const listeners = new Map();
 
@@ -283,6 +284,56 @@ export function reorderLayers(fromIdx, toIdx) {
   pushHistory('Reorder Layers');
   emit('stateChange');
   emit('render');
+}
+
+export function moveLayer(id, dir) {
+  const idx = store.layers.findIndex((l) => l.id === id);
+  const next = idx + dir;
+  if (idx === -1 || next < 0 || next >= store.layers.length) return false;
+  reorderLayers(idx, next);
+  return true;
+}
+
+export function renameLayer(id, name) {
+  const layer = store.layers.find((l) => l.id === id);
+  const trimmed = (name || '').trim();
+  if (!layer || !trimmed) return false;
+  layer.name = trimmed;
+  pushHistory('Rename Layer');
+  emit('stateChange');
+  return true;
+}
+
+export function mergeLayerDown(id) {
+  const idx = store.layers.findIndex((l) => l.id === id);
+  if (idx <= 0) return false;
+  const top = store.layers[idx];
+  const bottom = store.layers[idx - 1];
+
+  const merged = document.createElement('canvas');
+  merged.width = store.doc.width;
+  merged.height = store.doc.height;
+  const mCtx = merged.getContext('2d');
+
+  drawSingleLayer(mCtx, bottom);
+  drawSingleLayer(mCtx, top);
+
+  const newLayer = createLayer({
+    name: `${bottom.name} + ${top.name}`.slice(0, 28),
+    type: 'image',
+    width: store.doc.width,
+    height: store.doc.height,
+    x: store.doc.width / 2,
+    y: store.doc.height / 2,
+    sourceCanvas: merged
+  });
+
+  store.layers.splice(idx - 1, 2, newLayer);
+  store.activeLayerId = newLayer.id;
+  pushHistory('Merge Layer Down');
+  emit('stateChange');
+  emit('render');
+  return true;
 }
 
 // Coordinate Conversion: Viewport Screen Pixels <-> Document Pixels

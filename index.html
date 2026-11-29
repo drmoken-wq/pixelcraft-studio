@@ -2,7 +2,7 @@
 <html lang="en" class="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta name="theme-color" content="#0f1115" />
   <meta name="description" content="Client-side Photo & Meme Studio with Layers, Clone Stamp, Liquify, Smart Fit Borders, and Arabic/English Typography." />
   <title>PixelCraft Studio — Pro Photo & Meme Editor</title>
@@ -15,7 +15,6 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <!-- English & Arabic Typography Suite -->
   <link href="https://fonts.googleapis.com/css2?family=Almarai:wght@400;700;800&family=Anton&family=Cairo:wght@500;700;900&family=Comic+Neue:ital,wght@0,700;1,700&family=Inter:wght@400;500;600;700&family=Montserrat:ital,wght@0,600;0,800;1,700&family=Tajawal:wght@500;700;800&display=swap" rel="stylesheet" />
 
   <script src="https://cdn.tailwindcss.com"></script>
@@ -35,9 +34,7 @@
               pink: '#ec4899'
             }
           },
-          fontFamily: {
-            sans: ['Inter', 'Cairo', 'sans-serif']
-          }
+          fontFamily: { sans: ['Inter', 'Cairo', 'sans-serif'] }
         }
       }
     };
@@ -45,170 +42,178 @@
   <script src="https://unpkg.com/lucide@latest"></script>
   <link rel="stylesheet" href="./styles.css" />
 </head>
-<body class="bg-studio-bg text-gray-100 h-screen w-screen overflow-hidden flex flex-col select-none">
+<body class="bg-studio-bg text-gray-100 h-[100dvh] w-screen overflow-hidden flex flex-col select-none overscroll-none">
 
-  <!-- Hidden File Inputs -->
   <input type="file" id="fileInputOpen" accept="image/*" class="hidden" />
   <input type="file" id="fileInputLayer" accept="image/*" class="hidden" />
   <input type="file" id="fileInputCollage" accept="image/*" class="hidden" />
 
-  <!-- TOP HEADER BAR -->
-  <header class="h-13 min-h-[52px] bg-studio-panel border-b border-studio-border px-3 flex items-center justify-between gap-2 z-30">
-    <!-- Left: Brand + Open/Add -->
-    <div class="flex items-center gap-2">
-      <div class="flex items-center gap-2 pr-2 border-r border-studio-border">
-        <div class="w-8 h-8 rounded-lg bg-gradient-to-br from-studio-accent to-studio-pink flex items-center justify-center shadow-lg shadow-purple-900/30">
-          <i data-lucide="sparkles" class="w-4 h-4 text-white"></i>
+  <!-- TOP HEADER BAR (48px compact single-row on mobile, full studio bar on desktop) -->
+  <header class="safe-top bg-studio-panel border-b border-studio-border px-2 md:px-3 z-40 shrink-0">
+    <div class="h-12 md:h-[52px] flex items-center justify-between gap-1 md:gap-2">
+      <!-- Left: Desktop Brand + Open Menu -->
+      <div class="flex items-center gap-1.5 md:gap-2">
+        <div class="hidden md:flex items-center gap-2 pr-2 border-r border-studio-border">
+          <div class="w-8 h-8 rounded-lg bg-gradient-to-br from-studio-accent to-studio-pink flex items-center justify-center shadow-lg shadow-purple-900/30">
+            <i data-lucide="sparkles" class="w-4 h-4 text-white"></i>
+          </div>
+          <span class="font-bold text-sm tracking-tight bg-gradient-to-r from-white to-gray-300 bg-clip-text text-transparent">PixelCraft</span>
         </div>
-        <span class="font-bold text-sm tracking-tight hidden sm:inline bg-gradient-to-r from-white to-gray-300 bg-clip-text text-transparent">PixelCraft</span>
-      </div>
 
-      <div class="relative group">
-        <button id="btnOpenMenu" class="px-2.5 py-1.5 rounded-lg bg-studio-hover hover:bg-gray-700 text-xs font-medium flex items-center gap-1.5 transition">
-          <i data-lucide="folder-open" class="w-3.5 h-3.5 text-studio-pink"></i>
-          <span>Open</span>
-          <i data-lucide="chevron-down" class="w-3 h-3 text-gray-400"></i>
-        </button>
-        <div id="openDropdown" class="hidden absolute left-0 mt-1.5 w-52 bg-studio-panel border border-studio-border rounded-xl shadow-2xl py-1.5 z-50 text-xs">
-          <button id="btnOpenNew" class="w-full px-3 py-2 text-left hover:bg-studio-hover flex items-center gap-2">
-            <i data-lucide="image" class="w-3.5 h-3.5 text-purple-400"></i> Open Image (Replace)
+        <div class="relative">
+          <button id="btnOpenMenu" title="Open / Add Image" class="w-10 h-10 md:w-auto md:h-auto md:px-2.5 md:py-1.5 rounded-lg bg-studio-hover hover:bg-gray-700 text-xs font-medium flex items-center justify-center gap-1.5 transition">
+            <i data-lucide="folder-open" class="w-4 h-4 md:w-3.5 md:h-3.5 text-studio-pink"></i>
+            <span class="hidden md:inline">Open</span>
+            <i data-lucide="chevron-down" class="hidden md:inline w-3 h-3 text-gray-400"></i>
           </button>
-          <button id="btnAddImageLayer" class="w-full px-3 py-2 text-left hover:bg-studio-hover flex items-center gap-2">
-            <i data-lucide="layers" class="w-3.5 h-3.5 text-pink-400"></i> Add Image as Layer
-          </button>
-          <button id="btnPasteClipboard" class="w-full px-3 py-2 text-left hover:bg-studio-hover flex items-center gap-2">
-            <i data-lucide="clipboard-paste" class="w-3.5 h-3.5 text-emerald-400"></i> Paste Image (Ctrl+V)
-          </button>
-          <div class="my-1 border-t border-studio-border"></div>
-          <button id="btnNewBlank" class="w-full px-3 py-2 text-left hover:bg-studio-hover flex items-center gap-2">
-            <i data-lucide="file-plus" class="w-3.5 h-3.5 text-sky-400"></i> New Blank Canvas (1080×1080)
-          </button>
+          <div id="openDropdown" class="hidden absolute left-0 mt-1.5 w-52 bg-studio-panel border border-studio-border rounded-xl shadow-2xl py-1.5 z-50 text-xs">
+            <button id="btnOpenNew" class="w-full px-3 py-2.5 text-left hover:bg-studio-hover flex items-center gap-2">
+              <i data-lucide="image" class="w-4 h-4 text-purple-400"></i> Open Image (Replace)
+            </button>
+            <button id="btnAddImageLayer" class="w-full px-3 py-2.5 text-left hover:bg-studio-hover flex items-center gap-2">
+              <i data-lucide="layers" class="w-4 h-4 text-pink-400"></i> Add Image as Layer
+            </button>
+            <button id="btnPasteClipboard" class="w-full px-3 py-2.5 text-left hover:bg-studio-hover flex items-center gap-2">
+              <i data-lucide="clipboard-paste" class="w-4 h-4 text-emerald-400"></i> Paste Image (Ctrl+V)
+            </button>
+            <div class="my-1 border-t border-studio-border"></div>
+            <button id="btnNewBlank" class="w-full px-3 py-2.5 text-left hover:bg-studio-hover flex items-center gap-2">
+              <i data-lucide="file-plus" class="w-4 h-4 text-sky-400"></i> New Blank (1080×1080)
+            </button>
+          </div>
         </div>
       </div>
-    </div>
 
-    <!-- Center: History + Compare + Zoom -->
-    <div class="flex items-center gap-1 sm:gap-2">
-      <div class="flex items-center bg-studio-bg/80 rounded-lg p-0.5 border border-studio-border">
-        <button id="btnUndo" title="Undo (Ctrl+Z)" disabled class="p-1.5 rounded-md hover:bg-studio-hover disabled:opacity-35 disabled:pointer-events-none transition">
-          <i data-lucide="undo-2" class="w-4 h-4"></i>
+      <!-- Center: Undo/Redo, Compare, Mobile Fit, Desktop Zoom -->
+      <div class="flex items-center gap-1 md:gap-2">
+        <div class="flex items-center bg-studio-bg/80 rounded-lg border border-studio-border">
+          <button id="btnUndo" title="Undo (Ctrl+Z)" disabled class="w-10 h-10 md:w-auto md:h-auto md:p-1.5 rounded-md hover:bg-studio-hover disabled:opacity-35 disabled:pointer-events-none flex items-center justify-center transition">
+            <i data-lucide="undo-2" class="w-4 h-4"></i>
+          </button>
+          <button id="btnRedo" title="Redo (Ctrl+Y)" disabled class="w-10 h-10 md:w-auto md:h-auto md:p-1.5 rounded-md hover:bg-studio-hover disabled:opacity-35 disabled:pointer-events-none flex items-center justify-center transition">
+            <i data-lucide="redo-2" class="w-4 h-4"></i>
+          </button>
+        </div>
+
+        <button id="btnCompare" title="Hold to compare Original vs Edited" class="w-10 h-10 md:w-auto md:h-auto md:px-2.5 md:py-1.5 rounded-lg bg-studio-bg/80 hover:bg-studio-hover border border-studio-border text-xs font-medium flex items-center justify-center gap-1.5 transition active:bg-studio-accent active:border-studio-accent touch-none">
+          <i data-lucide="split-square-horizontal" class="w-4 h-4 md:w-3.5 md:h-3.5 text-purple-400"></i>
+          <span class="hidden md:inline">Compare</span>
         </button>
-        <button id="btnRedo" title="Redo (Ctrl+Y)" disabled class="p-1.5 rounded-md hover:bg-studio-hover disabled:opacity-35 disabled:pointer-events-none transition">
-          <i data-lucide="redo-2" class="w-4 h-4"></i>
+
+        <button id="btnMobileFit" title="Fit to Screen" class="md:hidden w-10 h-10 rounded-lg bg-studio-bg/80 hover:bg-studio-hover border border-studio-border text-[11px] font-bold text-purple-300 flex items-center justify-center">
+          1:1
         </button>
+
+        <div class="hidden md:flex items-center bg-studio-bg/80 rounded-lg p-0.5 border border-studio-border text-xs">
+          <button id="btnZoomOut" title="Zoom Out" class="p-1.5 hover:bg-studio-hover rounded-md">
+            <i data-lucide="minus" class="w-3.5 h-3.5"></i>
+          </button>
+          <span id="zoomLabel" class="px-2 font-mono text-[11px] text-gray-300 min-w-[48px] text-center">100%</span>
+          <button id="btnZoomIn" title="Zoom In" class="p-1.5 hover:bg-studio-hover rounded-md">
+            <i data-lucide="plus" class="w-3.5 h-3.5"></i>
+          </button>
+          <button id="btnZoomFit" title="Fit to Screen" class="px-2 py-1 hover:bg-studio-hover rounded-md text-[11px] font-medium text-purple-300 border-l border-studio-border">Fit</button>
+          <button id="btnZoom100" title="Actual Size 100%" class="px-2 py-1 hover:bg-studio-hover rounded-md text-[11px] text-gray-400">1:1</button>
+        </div>
       </div>
 
-      <button id="btnCompare" title="Hold to compare Original vs Edited" class="px-2.5 py-1.5 rounded-lg bg-studio-bg/80 hover:bg-studio-hover border border-studio-border text-xs font-medium flex items-center gap-1.5 transition active:bg-studio-accent active:border-studio-accent">
-        <i data-lucide="split-square-horizontal" class="w-3.5 h-3.5 text-purple-400"></i>
-        <span class="hidden md:inline">Compare</span>
-      </button>
+      <!-- Right: Mobile Layers Pill, Desktop Copy, Export -->
+      <div class="flex items-center gap-1 md:gap-1.5">
+        <button id="btnMobileLayers" title="Layers" class="md:hidden h-10 px-2.5 rounded-lg bg-studio-hover border border-studio-border text-xs font-semibold flex items-center gap-1.5 text-gray-100">
+          <i data-lucide="layers" class="w-4 h-4 text-studio-accent"></i>
+          <span id="mobileLayerCount" class="px-1.5 py-0.5 rounded-full bg-studio-accent/30 text-purple-200 text-[10px] font-mono">1</span>
+        </button>
 
-      <div class="hidden sm:flex items-center bg-studio-bg/80 rounded-lg p-0.5 border border-studio-border text-xs">
-        <button id="btnZoomOut" title="Zoom Out" class="p-1.5 hover:bg-studio-hover rounded-md">
-          <i data-lucide="minus" class="w-3.5 h-3.5"></i>
+        <button id="btnQuickCopy" title="Copy High-Res PNG to Clipboard" class="hidden md:flex px-2.5 py-1.5 rounded-lg bg-studio-hover hover:bg-gray-700 text-xs font-medium items-center gap-1.5 transition">
+          <i data-lucide="copy" class="w-3.5 h-3.5 text-emerald-400"></i>
+          <span class="hidden lg:inline">Copy</span>
         </button>
-        <span id="zoomLabel" class="px-2 font-mono text-[11px] text-gray-300 min-w-[48px] text-center">100%</span>
-        <button id="btnZoomIn" title="Zoom In" class="p-1.5 hover:bg-studio-hover rounded-md">
-          <i data-lucide="plus" class="w-3.5 h-3.5"></i>
+
+        <button id="btnOpenExport" title="Export Image" class="w-10 h-10 md:w-auto md:h-auto md:px-3 md:py-1.5 rounded-lg bg-gradient-to-r from-studio-accent to-studio-pink hover:opacity-95 text-white text-xs font-semibold flex items-center justify-center gap-1.5 shadow-md shadow-purple-900/40 transition">
+          <i data-lucide="download" class="w-4 h-4 md:w-3.5 md:h-3.5"></i>
+          <span class="hidden md:inline">Export</span>
         </button>
-        <button id="btnZoomFit" title="Fit to Screen" class="px-2 py-1 hover:bg-studio-hover rounded-md text-[11px] font-medium text-purple-300 border-l border-studio-border">Fit</button>
-        <button id="btnZoom100" title="Actual Size 100%" class="px-2 py-1 hover:bg-studio-hover rounded-md text-[11px] text-gray-400">1:1</button>
       </div>
-    </div>
-
-    <!-- Right: Copy, Export, Mobile Drawer Toggle -->
-    <div class="flex items-center gap-1.5">
-      <button id="btnQuickCopy" title="Copy High-Res PNG to Clipboard" class="px-2.5 py-1.5 rounded-lg bg-studio-hover hover:bg-gray-700 text-xs font-medium flex items-center gap-1.5 transition">
-        <i data-lucide="copy" class="w-3.5 h-3.5 text-emerald-400"></i>
-        <span class="hidden lg:inline">Copy</span>
-      </button>
-
-      <button id="btnOpenExport" class="px-3 py-1.5 rounded-lg bg-gradient-to-r from-studio-accent to-studio-pink hover:opacity-95 text-white text-xs font-semibold flex items-center gap-1.5 shadow-md shadow-purple-900/40 transition">
-        <i data-lucide="download" class="w-3.5 h-3.5"></i>
-        <span>Export</span>
-      </button>
-
-      <button id="btnToggleRightPanel" title="Toggle Inspector & Layers" class="md:hidden p-1.5 rounded-lg bg-studio-hover text-gray-200">
-        <i data-lucide="panel-right" class="w-4 h-4"></i>
-      </button>
     </div>
   </header>
 
   <!-- MAIN WORKSPACE -->
-  <div class="flex-1 flex flex-col md:flex-row overflow-hidden relative">
+  <div class="flex-1 flex flex-col md:flex-row overflow-hidden relative min-h-0">
 
-    <!-- LEFT / BOTTOM RESPONSIVE TOOL DOCK -->
-    <nav id="toolDock" class="order-3 md:order-1 bg-studio-panel border-t md:border-t-0 md:border-r border-studio-border flex md:flex-col items-center justify-start md:w-[74px] w-full overflow-x-auto md:overflow-y-auto py-1.5 md:py-2.5 px-2 md:px-1.5 gap-1 z-20 shrink-0">
-      <!-- Populated dynamically by js/ui.js -->
+    <!-- LEFT (Desktop) / BOTTOM (Mobile) TOOL DOCK -->
+    <nav id="toolDock" class="order-3 md:order-1 safe-bottom bg-studio-panel border-t md:border-t-0 md:border-r border-studio-border flex md:flex-col items-center justify-start md:w-[74px] w-full overflow-x-auto md:overflow-y-auto py-1.5 md:py-2.5 px-2 md:px-1.5 gap-1 z-30 shrink-0 no-scrollbar">
+      <!-- Populated by js/ui.js -->
     </nav>
 
-    <!-- CENTER INTERACTIVE CANVAS VIEWPORT -->
-    <main id="viewportContainer" class="order-1 md:order-2 flex-1 relative overflow-hidden bg-studio-bg flex items-center justify-center">
-      <canvas id="mainCanvas" class="block w-full h-full touch-none"></canvas>
+    <!-- CENTER INTERACTIVE CANVAS VIEWPORT + MOBILE NON-BLOCKING BOTTOM SHEETS -->
+    <div class="order-1 md:order-2 flex-1 relative overflow-hidden flex flex-col min-h-0">
+      <main id="viewportContainer" class="flex-1 relative overflow-hidden bg-studio-bg flex items-center justify-center min-h-0">
+        <canvas id="mainCanvas" class="block w-full h-full touch-none"></canvas>
 
-      <!-- Floating Status Pill -->
-      <div id="statusBadge" class="pointer-events-none absolute top-3 left-3 px-2.5 py-1 rounded-full bg-studio-panel/90 backdrop-blur border border-studio-border text-[11px] text-gray-300 flex items-center gap-2 shadow-lg">
-        <span id="docDimensionsBadge" class="font-mono text-purple-300">1080 × 1080</span>
-        <span class="text-gray-600">•</span>
-        <span id="activeToolHint">Move & Transform (V)</span>
-      </div>
+        <!-- Floating Status Pill -->
+        <div id="statusBadge" class="pointer-events-none absolute top-2.5 left-2.5 px-2.5 py-1 rounded-full bg-studio-panel/85 backdrop-blur border border-studio-border text-[10px] md:text-[11px] text-gray-300 flex items-center gap-1.5 shadow-lg">
+          <span id="docDimensionsBadge" class="font-mono text-purple-300">1080 × 1080</span>
+          <span class="hidden sm:inline text-gray-600">•</span>
+          <span id="activeToolHint" class="hidden sm:inline">Move & Transform (V)</span>
+        </div>
 
-      <!-- Original Compare Indicator -->
-      <div id="compareBadge" class="hidden pointer-events-none absolute top-3 right-3 px-3 py-1 rounded-full bg-studio-pink text-white text-xs font-bold tracking-wider uppercase shadow-lg">
-        Original Image
-      </div>
+        <!-- Original Compare Indicator -->
+        <div id="compareBadge" class="hidden pointer-events-none absolute top-2.5 right-2.5 px-3 py-1 rounded-full bg-studio-pink text-white text-[11px] font-bold tracking-wider uppercase shadow-lg">
+          Original
+        </div>
 
-      <!-- Drag & Drop Overlay -->
-      <div id="dropOverlay" class="hidden pointer-events-none absolute inset-4 rounded-2xl border-2 border-dashed border-studio-pink bg-studio-bg/85 backdrop-blur-sm flex flex-col items-center justify-center gap-2 z-40">
-        <i data-lucide="upload-cloud" class="w-12 h-12 text-studio-pink animate-bounce"></i>
-        <p class="text-base font-semibold">Drop Image to Open or Add Layer</p>
-        <p class="text-xs text-gray-400">Supports PNG, JPG, WebP, GIF</p>
-      </div>
-    </main>
+        <!-- Drag & Drop Overlay -->
+        <div id="dropOverlay" class="hidden pointer-events-none absolute inset-4 rounded-2xl border-2 border-dashed border-studio-pink bg-studio-bg/85 backdrop-blur-sm flex flex-col items-center justify-center gap-2 z-40">
+          <i data-lucide="upload-cloud" class="w-12 h-12 text-studio-pink animate-bounce"></i>
+          <p class="text-base font-semibold">Drop Image to Open or Add Layer</p>
+          <p class="text-xs text-gray-400">PNG, JPG, WebP, GIF</p>
+        </div>
+      </main>
+    </div>
 
-    <!-- RIGHT COLLAPSIBLE PANEL (DRAWER ON MOBILE) -->
-    <aside id="rightPanel" class="order-2 md:order-3 fixed md:static inset-y-0 right-0 top-[52px] md:top-0 w-[320px] max-w-[88vw] bg-studio-panel border-l border-studio-border flex flex-col z-30 transform translate-x-full md:translate-x-0 transition-transform duration-200 ease-out shadow-2xl md:shadow-none">
+    <!-- INSPECTOR & LAYERS CONTAINER (Bottom Sheets on Mobile <768px, Right Sidebar on Desktop >=768px) -->
+    <aside id="rightPanel" class="order-2 md:order-3 md:static md:w-[320px] md:bg-studio-panel md:border-l md:border-studio-border md:flex md:flex-col shrink-0 z-30">
 
-      <!-- Mobile Drawer Tab Switcher -->
-      <div class="flex md:hidden border-b border-studio-border text-xs font-semibold">
-        <button id="mobileTabProps" class="flex-1 py-2.5 text-center border-b-2 border-studio-accent text-white">Tool Options</button>
-        <button id="mobileTabLayers" class="flex-1 py-2.5 text-center border-b-2 border-transparent text-gray-400">Layers</button>
-        <button id="btnCloseDrawer" class="px-3 text-gray-400 hover:text-white"><i data-lucide="x" class="w-4 h-4"></i></button>
-      </div>
-
-      <!-- CONTEXTUAL TOOL PROPERTIES PANEL -->
-      <section id="toolPropsSection" class="flex-1 overflow-y-auto p-3.5 border-b border-studio-border">
-        <div class="flex items-center justify-between mb-3">
-          <h2 id="toolPropsTitle" class="text-xs font-bold uppercase tracking-wider text-gray-300 flex items-center gap-1.5">
+      <!-- CONTEXTUAL TOOL PROPERTIES SHEET (Bottom Sheet max-h-[34dvh] on mobile, top pane on desktop) -->
+      <section id="toolPropsSection" class="mobile-sheet mobile-sheet-closed md:static md:translate-y-0 md:flex md:flex-col md:flex-1 md:max-h-none md:border-t-0 md:rounded-none md:shadow-none fixed md:relative inset-x-0 bg-studio-panel/95 md:bg-studio-panel backdrop-blur-md md:backdrop-blur-none border-t md:border-b border-studio-border rounded-t-2xl shadow-2xl max-h-[34dvh] flex flex-col overflow-hidden z-30">
+        <div class="px-3.5 py-2 border-b border-studio-border/70 flex items-center justify-between shrink-0">
+          <h2 id="toolPropsTitle" class="text-xs font-bold uppercase tracking-wider text-gray-200 flex items-center gap-1.5">
             <i data-lucide="sliders" class="w-3.5 h-3.5 text-studio-pink"></i>
             <span>Tool Properties</span>
           </h2>
-          <button id="btnResetTool" class="text-[11px] text-gray-400 hover:text-purple-400 transition">Reset</button>
+          <div class="flex items-center gap-2">
+            <button id="btnResetTool" class="px-2 py-1 rounded-md text-[11px] text-gray-400 hover:text-purple-300 hover:bg-studio-hover transition">Reset</button>
+            <button id="btnCloseToolSheet" title="Collapse Sheet" class="md:hidden px-2.5 py-1 rounded-lg bg-studio-accent text-white text-[11px] font-semibold flex items-center gap-1">
+              <i data-lucide="check" class="w-3.5 h-3.5"></i> Done
+            </button>
+          </div>
         </div>
-        <div id="toolPropsContent" class="space-y-3.5 text-xs">
+        <div id="toolPropsContent" class="flex-1 overflow-y-auto p-3 md:p-3.5 space-y-3 text-xs">
           <!-- Dynamically rendered by js/ui.js -->
         </div>
       </section>
 
-      <!-- LAYERS PANEL -->
-      <section id="layersSection" class="h-[44%] min-h-[240px] flex flex-col bg-[#14171c]">
-        <div class="px-3.5 py-2 border-b border-studio-border flex items-center justify-between">
-          <span class="text-xs font-bold uppercase tracking-wider text-gray-300 flex items-center gap-1.5">
+      <!-- DEDICATED LAYERS SHEET (Bottom Sheet max-h-[55dvh] on mobile, bottom pane on desktop) -->
+      <section id="layersSection" class="mobile-sheet mobile-sheet-closed md:static md:translate-y-0 md:flex md:h-[44%] md:min-h-[240px] md:max-h-none md:border-t-0 md:rounded-none md:shadow-none fixed md:relative inset-x-0 bg-[#14171c]/98 md:bg-[#14171c] backdrop-blur-md md:backdrop-blur-none border-t border-studio-border rounded-t-2xl shadow-2xl max-h-[55dvh] flex flex-col overflow-hidden z-30">
+        <div class="px-3.5 py-2 border-b border-studio-border flex items-center justify-between shrink-0">
+          <span class="text-xs font-bold uppercase tracking-wider text-gray-200 flex items-center gap-1.5">
             <i data-lucide="layers" class="w-3.5 h-3.5 text-studio-accent"></i>
             Layers
           </span>
           <div class="flex items-center gap-1">
-            <button id="btnAddTextQuick" title="Add Text Layer (T)" class="p-1 rounded hover:bg-studio-hover text-gray-300"><i data-lucide="type" class="w-3.5 h-3.5"></i></button>
-            <button id="btnAddPaintQuick" title="Add Blank Paint Layer" class="p-1 rounded hover:bg-studio-hover text-gray-300"><i data-lucide="plus-square" class="w-3.5 h-3.5"></i></button>
-            <button id="btnLayerDuplicate" title="Duplicate Layer" class="p-1 rounded hover:bg-studio-hover text-gray-300"><i data-lucide="copy-plus" class="w-3.5 h-3.5"></i></button>
-            <button id="btnLayerDelete" title="Delete Layer" class="p-1 rounded hover:bg-studio-hover text-rose-400"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>
+            <button id="btnAddTextQuick" title="Add Text Layer (T)" class="w-9 h-9 md:w-7 md:h-7 rounded-lg hover:bg-studio-hover text-gray-200 flex items-center justify-center"><i data-lucide="type" class="w-4 h-4 md:w-3.5 md:h-3.5"></i></button>
+            <button id="btnAddPaintQuick" title="Add Paint Layer" class="w-9 h-9 md:w-7 md:h-7 rounded-lg hover:bg-studio-hover text-gray-200 flex items-center justify-center"><i data-lucide="plus-square" class="w-4 h-4 md:w-3.5 md:h-3.5"></i></button>
+            <button id="btnLayerDuplicate" title="Duplicate Layer" class="w-9 h-9 md:w-7 md:h-7 rounded-lg hover:bg-studio-hover text-gray-200 flex items-center justify-center"><i data-lucide="copy-plus" class="w-4 h-4 md:w-3.5 md:h-3.5"></i></button>
+            <button id="btnLayerMergeDown" title="Merge Layer Down" class="w-9 h-9 md:w-7 md:h-7 rounded-lg hover:bg-studio-hover text-purple-300 flex items-center justify-center"><i data-lucide="layers-2" class="w-4 h-4 md:w-3.5 md:h-3.5"></i></button>
+            <button id="btnLayerDelete" title="Delete Layer" class="w-9 h-9 md:w-7 md:h-7 rounded-lg hover:bg-studio-hover text-rose-400 flex items-center justify-center"><i data-lucide="trash-2" class="w-4 h-4 md:w-3.5 md:h-3.5"></i></button>
+            <button id="btnCloseLayersSheet" title="Close Layers" class="md:hidden w-9 h-9 rounded-lg bg-studio-hover text-gray-200 flex items-center justify-center ml-1"><i data-lucide="x" class="w-4 h-4"></i></button>
           </div>
         </div>
 
-        <!-- Active Layer Blend, Opacity & Quick Transform -->
-        <div class="px-3.5 py-2 border-b border-studio-border space-y-2 bg-studio-panel/60">
+        <!-- Blend, Opacity & Quick Transform -->
+        <div class="px-3.5 py-2 border-b border-studio-border space-y-2 bg-studio-panel/60 shrink-0">
           <div class="flex items-center gap-2">
-            <select id="layerBlendSelect" title="Blend Mode" class="bg-studio-bg border border-studio-border rounded-md px-2 py-1 text-[11px] text-gray-200 focus:outline-none focus:border-studio-accent flex-1">
+            <select id="layerBlendSelect" title="Blend Mode" class="bg-studio-bg border border-studio-border rounded-md px-2 py-1.5 text-[11px] text-gray-200 focus:outline-none focus:border-studio-accent flex-1">
               <option value="source-over">Normal</option>
               <option value="multiply">Multiply</option>
               <option value="screen">Screen</option>
@@ -219,31 +224,54 @@
               <option value="difference">Difference</option>
             </select>
             <div class="flex items-center gap-1.5 flex-1">
-              <span class="text-[10px] text-gray-400">Opacity</span>
+              <span class="text-[10px] text-gray-400">Op</span>
               <input id="layerOpacityRange" type="range" min="0" max="100" value="100" class="studio-range flex-1" />
               <span id="layerOpacityVal" class="text-[10px] font-mono w-7 text-right">100%</span>
             </div>
           </div>
 
-          <div class="flex items-center justify-between gap-1 pt-0.5">
-            <button id="btnLayerFlipH" title="Flip Horizontal" class="flex-1 py-1 rounded bg-studio-bg hover:bg-studio-hover border border-studio-border text-[11px] flex items-center justify-center gap-1">
-              <i data-lucide="flip-horizontal-2" class="w-3 h-3"></i> Flip H
+          <div class="flex items-center justify-between gap-1.5">
+            <button id="btnLayerFlipH" title="Flip Horizontal" class="flex-1 py-1.5 rounded bg-studio-bg hover:bg-studio-hover border border-studio-border text-[11px] flex items-center justify-center gap-1">
+              <i data-lucide="flip-horizontal-2" class="w-3.5 h-3.5"></i> Flip H
             </button>
-            <button id="btnLayerFlipV" title="Flip Vertical" class="flex-1 py-1 rounded bg-studio-bg hover:bg-studio-hover border border-studio-border text-[11px] flex items-center justify-center gap-1">
-              <i data-lucide="flip-vertical-2" class="w-3 h-3"></i> Flip V
+            <button id="btnLayerFlipV" title="Flip Vertical" class="flex-1 py-1.5 rounded bg-studio-bg hover:bg-studio-hover border border-studio-border text-[11px] flex items-center justify-center gap-1">
+              <i data-lucide="flip-vertical-2" class="w-3.5 h-3.5"></i> Flip V
             </button>
-            <button id="btnLayerRotate90" title="Rotate 90° CW" class="flex-1 py-1 rounded bg-studio-bg hover:bg-studio-hover border border-studio-border text-[11px] flex items-center justify-center gap-1">
-              <i data-lucide="rotate-cw" class="w-3 h-3"></i> 90°
+            <button id="btnLayerRotate90" title="Rotate 90° CW" class="flex-1 py-1.5 rounded bg-studio-bg hover:bg-studio-hover border border-studio-border text-[11px] flex items-center justify-center gap-1">
+              <i data-lucide="rotate-cw" class="w-3.5 h-3.5"></i> 90°
             </button>
           </div>
         </div>
 
-        <!-- Draggable Layer Stack -->
+        <!-- Layer Stack -->
         <div id="layersList" class="flex-1 overflow-y-auto p-2 space-y-1.5">
           <!-- Populated dynamically -->
         </div>
       </section>
     </aside>
+  </div>
+
+  <!-- ON-CANVAS DOUBLE-TAP / DOUBLE-CLICK TEXT EDIT MODAL -->
+  <div id="textEditModal" class="hidden fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+    <div class="bg-studio-panel border border-studio-border rounded-2xl w-full max-w-md shadow-2xl overflow-hidden">
+      <div class="px-4 py-3 border-b border-studio-border flex items-center justify-between">
+        <span class="font-bold text-xs uppercase tracking-wider text-gray-200 flex items-center gap-1.5">
+          <i data-lucide="type" class="w-4 h-4 text-studio-pink"></i> Edit Text
+        </span>
+        <button id="btnTextModalDone" class="px-3 py-1.5 rounded-lg bg-studio-accent text-white text-xs font-semibold">Done</button>
+      </div>
+      <div class="p-4 space-y-3">
+        <textarea id="modalTextInput" rows="3" dir="auto" placeholder="اكتب النص بالعربي أو الإنجليزي..." class="w-full bg-studio-bg border border-studio-border rounded-xl p-3 text-sm text-white focus:outline-none focus:border-studio-accent"></textarea>
+        <div>
+          <span class="block text-[11px] text-gray-400 mb-1.5">Font</span>
+          <div id="modalFontPills" class="pill-strip"></div>
+        </div>
+        <div class="flex items-center justify-between gap-2">
+          <div id="modalColorSwatches" class="flex items-center gap-2 flex-wrap"></div>
+          <input id="modalTextColor" type="color" value="#ffffff" class="studio-color shrink-0" />
+        </div>
+      </div>
+    </div>
   </div>
 
   <!-- EXPORT MODAL -->
@@ -254,7 +282,7 @@
           <i data-lucide="download" class="w-4 h-4 text-studio-pink"></i>
           Export High-Resolution Image
         </h3>
-        <button id="btnCloseExport" class="text-gray-400 hover:text-white"><i data-lucide="x" class="w-4 h-4"></i></button>
+        <button id="btnCloseExport" class="text-gray-400 hover:text-white p-1"><i data-lucide="x" class="w-4 h-4"></i></button>
       </div>
 
       <div class="p-5 space-y-4 text-xs">
@@ -264,7 +292,7 @@
             <p id="exportResText" class="font-mono font-bold text-sm text-white">1080 × 1080 px</p>
           </div>
           <div class="text-right">
-            <p class="text-gray-400 text-[11px]">Estimated File Size</p>
+            <p class="text-gray-400 text-[11px]">Estimated Size</p>
             <p id="exportSizeText" class="font-mono font-bold text-sm text-emerald-400">Calculating...</p>
           </div>
         </div>
@@ -272,7 +300,7 @@
         <div>
           <label class="block text-gray-300 font-medium mb-1.5">Format</label>
           <div class="grid grid-cols-3 gap-2" id="exportFormatGroup">
-            <button data-fmt="image/png" class="export-fmt-btn py-2 rounded-lg border border-studio-accent bg-studio-accent/20 font-semibold text-white">PNG (Lossless)</button>
+            <button data-fmt="image/png" class="export-fmt-btn py-2 rounded-lg border border-studio-accent bg-studio-accent/20 font-semibold text-white">PNG</button>
             <button data-fmt="image/jpeg" class="export-fmt-btn py-2 rounded-lg border border-studio-border bg-studio-bg text-gray-300 hover:bg-studio-hover">JPG</button>
             <button data-fmt="image/webp" class="export-fmt-btn py-2 rounded-lg border border-studio-border bg-studio-bg text-gray-300 hover:bg-studio-hover">WebP</button>
           </div>
@@ -280,7 +308,7 @@
 
         <div id="exportQualityBox" class="opacity-40 pointer-events-none">
           <div class="flex justify-between mb-1">
-            <span class="text-gray-300 font-medium">Compression Quality</span>
+            <span class="text-gray-300 font-medium">Quality</span>
             <span id="exportQualityVal" class="font-mono text-purple-300">92%</span>
           </div>
           <input id="exportQualityRange" type="range" min="10" max="100" value="92" class="studio-range w-full" />
@@ -293,10 +321,10 @@
 
         <div class="flex gap-2.5 pt-2">
           <button id="btnModalCopy" class="flex-1 py-2.5 rounded-xl bg-studio-hover hover:bg-gray-700 font-semibold flex items-center justify-center gap-1.5 transition">
-            <i data-lucide="clipboard-check" class="w-4 h-4 text-emerald-400"></i> Copy Image
+            <i data-lucide="clipboard-check" class="w-4 h-4 text-emerald-400"></i> Copy
           </button>
           <button id="btnModalDownload" class="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-studio-accent to-studio-pink hover:opacity-95 text-white font-semibold flex items-center justify-center gap-1.5 shadow-lg transition">
-            <i data-lucide="download" class="w-4 h-4"></i> Download File
+            <i data-lucide="download" class="w-4 h-4"></i> Download
           </button>
         </div>
       </div>
@@ -304,7 +332,7 @@
   </div>
 
   <!-- TOAST NOTIFICATION -->
-  <div id="toast" class="pointer-events-none fixed bottom-16 md:bottom-5 left-1/2 -translate-x-1/2 px-4 py-2 rounded-full bg-gray-900/95 border border-purple-500/40 text-xs font-medium text-white shadow-2xl opacity-0 transition-opacity duration-200 z-50"></div>
+  <div id="toast" class="pointer-events-none fixed top-16 left-1/2 -translate-x-1/2 px-4 py-2 rounded-full bg-gray-900/95 border border-purple-500/40 text-xs font-medium text-white shadow-2xl opacity-0 transition-opacity duration-200 z-50"></div>
 
   <script type="module" src="./app.js"></script>
 </body>

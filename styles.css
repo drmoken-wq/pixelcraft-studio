@@ -4,6 +4,7 @@
   --bg-hover: #252a33;
   --accent: #7c3aed;
   --accent-pink: #ec4899;
+  --dock-height: 62px;
 }
 
 * {
@@ -11,12 +12,25 @@
   -webkit-tap-highlight-color: transparent;
 }
 
-body {
+html, body {
+  margin: 0;
+  padding: 0;
+  height: 100dvh;
+  overscroll-behavior: none;
   font-family: 'Inter', 'Cairo', system-ui, -apple-system, sans-serif;
   background-color: var(--bg-dark);
 }
 
-/* Custom Sleek Scrollbars */
+/* Safe Area Insets (Android/iOS PWA & TWA) */
+.safe-top {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.safe-bottom {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* Scrollbars */
 ::-webkit-scrollbar {
   width: 5px;
   height: 5px;
@@ -31,44 +45,118 @@ body {
   border-radius: 9999px;
 }
 
-::-webkit-scrollbar-thumb:hover {
-  background: #4c566a;
+.no-scrollbar::-webkit-scrollbar,
+.pill-strip::-webkit-scrollbar {
+  display: none;
 }
 
-/* Studio Range Sliders */
+.no-scrollbar,
+.pill-strip {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Horizontal Scrollable Pill Strip */
+.pill-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  -webkit-overflow-scrolling: touch;
+}
+
+.pill-strip > * {
+  flex-shrink: 0;
+}
+
+/* Mobile Bottom Control Sheet Positioning (Docked directly above Tool Dock) */
+@media (max-width: 767px) {
+  .mobile-sheet {
+    bottom: calc(var(--dock-height) + env(safe-area-inset-bottom, 0px));
+    transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease;
+  }
+
+  .mobile-sheet-closed {
+    transform: translateY(115%);
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .mobile-sheet-open {
+    transform: translateY(0);
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+/* Studio Range Sliders (Desktop Default) */
 input[type="range"].studio-range {
   -webkit-appearance: none;
   appearance: none;
+  height: 22px;
+  background: transparent;
+  outline: none;
+  cursor: pointer;
+}
+
+input[type="range"].studio-range::-webkit-slider-runnable-track {
   height: 4px;
   background: #2a303c;
   border-radius: 999px;
-  outline: none;
 }
 
 input[type="range"].studio-range::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 14px;
-  height: 14px;
+  width: 15px;
+  height: 15px;
+  margin-top: -5.5px;
   border-radius: 50%;
   background: linear-gradient(135deg, #7c3aed, #ec4899);
-  cursor: pointer;
   border: 2px solid #ffffff;
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
   transition: transform 0.1s ease;
 }
 
-input[type="range"].studio-range::-webkit-slider-thumb:hover {
-  transform: scale(1.15);
+input[type="range"].studio-range::-moz-range-track {
+  height: 4px;
+  background: #2a303c;
+  border-radius: 999px;
 }
 
 input[type="range"].studio-range::-moz-range-thumb {
-  width: 14px;
-  height: 14px;
+  width: 15px;
+  height: 15px;
   border-radius: 50%;
   background: linear-gradient(135deg, #7c3aed, #ec4899);
-  cursor: pointer;
   border: 2px solid #ffffff;
+}
+
+/* Touch-Optimized Sliders on Mobile (<768px): 32px target height, 20px thumb */
+@media (max-width: 767px) {
+  input[type="range"].studio-range {
+    height: 32px;
+  }
+
+  input[type="range"].studio-range::-webkit-slider-runnable-track {
+    height: 5px;
+  }
+
+  input[type="range"].studio-range::-webkit-slider-thumb {
+    width: 20px;
+    height: 20px;
+    margin-top: -7.5px;
+  }
+
+  input[type="range"].studio-range:active::-webkit-slider-thumb {
+    transform: scale(1.2);
+  }
+
+  input[type="range"].studio-range::-moz-range-thumb {
+    width: 20px;
+    height: 20px;
+  }
 }
 
 /* Color Input Styling */
@@ -77,8 +165,8 @@ input[type="color"].studio-color {
   border: 1px solid #2a303c;
   border-radius: 6px;
   padding: 0;
-  width: 28px;
-  height: 28px;
+  width: 32px;
+  height: 32px;
   background: none;
   cursor: pointer;
 }
@@ -100,13 +188,15 @@ input[type="color"].studio-color::-webkit-color-swatch {
   justify-content: center;
   gap: 3px;
   min-width: 58px;
-  padding: 7px 4px;
+  height: 48px;
+  padding: 5px 4px;
   border-radius: 10px;
   color: #9ca3af;
   font-size: 10px;
   font-weight: 500;
   transition: all 0.15s ease;
   cursor: pointer;
+  flex-shrink: 0;
 }
 
 .tool-btn:hover {

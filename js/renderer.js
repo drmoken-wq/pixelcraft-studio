@@ -221,6 +221,39 @@ function renderSmartFitBackground(ctx, docW, docH) {
   }
 }
 
+export function drawSingleLayer(targetCtx, layer) {
+  targetCtx.save();
+  targetCtx.globalAlpha = layer.opacity;
+  targetCtx.globalCompositeOperation = layer.blendMode;
+  targetCtx.translate(layer.x, layer.y);
+  targetCtx.rotate(layer.rotation);
+  targetCtx.scale(layer.flipX, layer.flipY);
+
+  if (layer.type === 'image' || layer.type === 'paint') {
+    const visual = layer.dirty ? applyLayerAdjustments(layer) : (layer.processedCanvas || layer.sourceCanvas);
+    if (visual) {
+      if (layer.maskCanvas) {
+        layerScratch.width = visual.width;
+        layerScratch.height = visual.height;
+        layerScratchCtx.clearRect(0, 0, visual.width, visual.height);
+        layerScratchCtx.drawImage(visual, 0, 0);
+        layerScratchCtx.globalCompositeOperation = 'destination-in';
+        layerScratchCtx.drawImage(layer.maskCanvas, 0, 0, visual.width, visual.height);
+        layerScratchCtx.globalCompositeOperation = 'source-over';
+        targetCtx.drawImage(layerScratch, -layer.width / 2, -layer.height / 2, layer.width, layer.height);
+      } else {
+        targetCtx.drawImage(visual, -layer.width / 2, -layer.height / 2, layer.width, layer.height);
+      }
+    }
+  } else if (layer.type === 'text') {
+    renderTextLayer(targetCtx, layer);
+  } else if (layer.type === 'shape') {
+    renderShapeLayer(targetCtx, layer);
+  }
+
+  targetCtx.restore();
+}
+
 // Renders the complete document at exact native resolution (used by both Viewport & Export)
 export function renderComposite(targetCtx, width, height) {
   targetCtx.save();
@@ -250,37 +283,7 @@ export function renderComposite(targetCtx, width, height) {
   // 3. Render Layer Stack Bottom-to-Top
   for (const layer of store.layers) {
     if (!layer.visible) continue;
-
-    targetCtx.save();
-    targetCtx.globalAlpha = layer.opacity;
-    targetCtx.globalCompositeOperation = layer.blendMode;
-    targetCtx.translate(layer.x, layer.y);
-    targetCtx.rotate(layer.rotation);
-    targetCtx.scale(layer.flipX, layer.flipY);
-
-    if (layer.type === 'image' || layer.type === 'paint') {
-      const visual = layer.dirty ? applyLayerAdjustments(layer) : (layer.processedCanvas || layer.sourceCanvas);
-      if (visual) {
-        if (layer.maskCanvas) {
-          layerScratch.width = visual.width;
-          layerScratch.height = visual.height;
-          layerScratchCtx.clearRect(0, 0, visual.width, visual.height);
-          layerScratchCtx.drawImage(visual, 0, 0);
-          layerScratchCtx.globalCompositeOperation = 'destination-in';
-          layerScratchCtx.drawImage(layer.maskCanvas, 0, 0, visual.width, visual.height);
-          layerScratchCtx.globalCompositeOperation = 'source-over';
-          targetCtx.drawImage(layerScratch, -layer.width / 2, -layer.height / 2, layer.width, layer.height);
-        } else {
-          targetCtx.drawImage(visual, -layer.width / 2, -layer.height / 2, layer.width, layer.height);
-        }
-      }
-    } else if (layer.type === 'text') {
-      renderTextLayer(targetCtx, layer);
-    } else if (layer.type === 'shape') {
-      renderShapeLayer(targetCtx, layer);
-    }
-
-    targetCtx.restore();
+    drawSingleLayer(targetCtx, layer);
   }
 
   if (pad > 0 || rad > 0) {
@@ -465,11 +468,12 @@ export function renderViewport(ctx, canvasEl) {
     ctx.restore();
   }
 
-  // 8. Freehand Lasso Path Overlay
+  // 8. Freehand Lasso Path Overlay (Closed Preview + Fill)
   if (store.activeTool === 'cutout' && store.cutout.mode === 'lasso' && store.cutout.lassoPoints.length > 0) {
     const pts = store.cutout.lassoPoints;
     ctx.save();
     ctx.strokeStyle = '#ec4899';
+    ctx.fillStyle = 'rgba(236, 72, 153, 0.16)';
     ctx.lineWidth = 2;
     ctx.setLineDash([6, 4]);
     ctx.beginPath();
@@ -478,6 +482,10 @@ export function renderViewport(ctx, canvasEl) {
       if (idx === 0) ctx.moveTo(sp.x, sp.y);
       else ctx.lineTo(sp.x, sp.y);
     });
+    if (pts.length > 2) {
+      ctx.closePath();
+      ctx.fill();
+    }
     ctx.stroke();
     ctx.restore();
   }
@@ -595,7 +603,7 @@ function drawCropOverlay(ctx, crop, vw, vh) {
   ctx.restore();
 }
 
-export function getTransformHandleAt(sx, sy, layer, vw, vh) {
+export function getTransformHandleAt(sx, sy, layer, vw, vh, isTouch = false) {
   if (!layer) return null;
   const center = docToScreen(layer.x, layer.y, vw, vh);
   const dx = sx - center.x;
@@ -607,7 +615,7 @@ export function getTransformHandleAt(sx, sy, layer, vw, vh) {
 
   const w = layer.width * store.viewport.zoom;
   const h = layer.height * store.viewport.zoom;
-  const hitR = 12;
+  const hitR = isTouch ? 22 : 12;
 
   if (Math.hypot(lx - 0, ly - (-h / 2 - 24)) <= hitR) return 'rot';
 
