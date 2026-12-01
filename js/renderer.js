@@ -337,6 +337,11 @@ export function renderViewport(ctx, canvasEl) {
   const docW = store.doc.width;
   const docH = store.doc.height;
 
+  const originX = vw / 2 + panX - (docW * zoom) / 2;
+  const originY = vh / 2 + panY - (docH * zoom) / 2;
+  const scaledW = docW * zoom;
+  const scaledH = docH * zoom;
+
   // Before / After Hold-to-Compare Mode (Preserves exact zoom, pan & focal point!)
   if (isComparing && store.originalSnapshot) {
     const orig = store.originalSnapshot;
@@ -345,7 +350,6 @@ export function renderViewport(ctx, canvasEl) {
     const drawW = orig.width * scaleX * zoom;
     const drawH = orig.height * scaleY * zoom;
 
-    // Dark studio backdrop + checkerboard
     ctx.fillStyle = '#0f1115';
     ctx.fillRect(0, 0, vw, vh);
 
@@ -371,7 +375,6 @@ export function renderViewport(ctx, canvasEl) {
     ctx.lineWidth = 1.5;
     ctx.strokeRect(originX, originY, scaledW, scaledH);
 
-    // Subtle crosshair indicator at last cursor/edit spot so the user never loses their place
     if (store.viewport.cursorDoc) {
       const fp = docToScreen(store.viewport.cursorDoc.x, store.viewport.cursorDoc.y, vw, vh);
       ctx.save();
@@ -395,11 +398,6 @@ export function renderViewport(ctx, canvasEl) {
     docBuffer.height = docH;
   }
   renderComposite(docBufferCtx, docW, docH);
-
-  const originX = vw / 2 + panX - (docW * zoom) / 2;
-  const originY = vh / 2 + panY - (docH * zoom) / 2;
-  const scaledW = docW * zoom;
-  const scaledH = docH * zoom;
 
   // 1. Transparency Checkerboard under Document Bounds
   ctx.save();
