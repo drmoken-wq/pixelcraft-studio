@@ -372,6 +372,32 @@
     </div>
   </div>
 
+  <!-- EXIT CONFIRMATION MODAL (Intercepts Android Back Button / Swipe Back) -->
+  <div id="exitConfirmModal" dir="rtl" class="hidden fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+    <div class="bg-studio-panel border border-studio-border rounded-2xl w-full max-w-sm shadow-2xl overflow-hidden text-right">
+      <div class="px-5 py-3.5 border-b border-studio-border flex items-center justify-between">
+        <h3 class="font-bold text-sm text-white flex items-center gap-2">
+          <i data-lucide="alert-triangle" class="w-4 h-4 text-amber-400"></i>
+          تأكيد الخروج من البروجيكت
+        </h3>
+        <button id="btnCloseExitModal" class="text-gray-400 hover:text-white p-1"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+      <div class="p-5 space-y-4 text-xs">
+        <p class="text-gray-300 leading-relaxed">
+          متأكد إنك عايز تخرج؟ أي تعديلات لسه ماتصدّرتش هتضيع.
+        </p>
+        <div class="flex gap-2.5">
+          <button id="btnStayInProject" class="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-studio-accent to-studio-pink text-white font-semibold shadow-lg transition">
+            كمّل تعديل
+          </button>
+          <button id="btnConfirmExit" class="flex-1 py-2.5 rounded-xl bg-studio-bg hover:bg-rose-950/50 border border-rose-500/40 text-rose-300 font-semibold transition">
+            اخرج فعلاً
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- TOAST NOTIFICATION -->
   <div id="toast" class="pointer-events-none fixed top-16 left-1/2 -translate-x-1/2 px-4 py-2 rounded-full bg-gray-900/95 border border-purple-500/40 text-xs font-medium text-white shadow-2xl opacity-0 transition-opacity duration-200 z-50"></div>
 

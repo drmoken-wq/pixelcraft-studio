@@ -83,6 +83,7 @@ export function initUI() {
   bindLayerControls();
   bindTextModal();
   bindExportModal();
+  bindExitGuard();
   bindKeyboardShortcuts();
 
   on('render', () => { needsRender = true; });
@@ -2079,4 +2080,97 @@ function bindKeyboardShortcuts() {
       canvasEl.style.cursor = 'default';
     }
   }, true);
+}
+
+// ============================================================================
+// ANDROID BACK BUTTON / SWIPE-BACK & TAB CLOSE EXIT GUARD
+// ============================================================================
+function hasActiveWork() {
+  return store.layers.length > 0 || store.history.index > 0;
+}
+
+function bindExitGuard() {
+  const modal = document.getElementById('exitConfirmModal');
+  if (!modal) return;
+
+  let allowExit = false;
+
+  const armHistoryTrap = () => {
+    try {
+      if (!window.history.state || !window.history.state.pixelcraftGuard) {
+        window.history.pushState({ pixelcraftGuard: true }, '', window.location.href);
+      }
+    } catch {}
+  };
+
+  armHistoryTrap();
+  window.addEventListener('pointerdown', () => {
+    if (!allowExit) armHistoryTrap();
+  }, { passive: true });
+
+  const openExitModal = () => {
+    modal.classList.remove('hidden');
+    if (window.lucide) window.lucide.createIcons();
+  };
+
+  const closeExitModal = () => {
+    modal.classList.add('hidden');
+    armHistoryTrap();
+  };
+
+  window.addEventListener('popstate', () => {
+    if (allowExit) return;
+
+    // 1. Close open modals/sheets first instead of exiting
+    const textModal = document.getElementById('textEditModal');
+    const exportModal = document.getElementById('exportModal');
+    if (textModal && !textModal.classList.contains('hidden')) {
+      document.getElementById('btnTextModalDone')?.click();
+      armHistoryTrap();
+      return;
+    }
+    if (exportModal && !exportModal.classList.contains('hidden')) {
+      exportModal.classList.add('hidden');
+      armHistoryTrap();
+      return;
+    }
+    if (isMobileView() && mobileSheet !== 'none') {
+      mobileSheet = 'none';
+      syncMobileSheets();
+      requestAnimationFrame(() => fitDocumentToViewport());
+      armHistoryTrap();
+      return;
+    }
+
+    // 2. If user has an active project/image, show confirmation dialog
+    if (hasActiveWork()) {
+      openExitModal();
+    } else {
+      allowExit = true;
+      window.history.back();
+    }
+  });
+
+  document.getElementById('btnStayInProject')?.addEventListener('click', closeExitModal);
+  document.getElementById('btnCloseExitModal')?.addEventListener('click', closeExitModal);
+  modal.addEventListener('click', (e) => {
+    if (e.target === modal) closeExitModal();
+  });
+
+  document.getElementById('btnConfirmExit')?.addEventListener('click', () => {
+    allowExit = true;
+    modal.classList.add('hidden');
+    window.history.go(-2);
+    setTimeout(() => {
+      try { window.close(); } catch {}
+    }, 150);
+  });
+
+  // Desktop / Browser Tab Close Warning
+  window.addEventListener('beforeunload', (e) => {
+    if (!allowExit && hasActiveWork()) {
+      e.preventDefault();
+      e.returnValue = '';
+    }
+  });
 }
