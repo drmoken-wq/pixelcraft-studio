@@ -18,7 +18,8 @@ import {
 import {
   AVAILABLE_FONTS, addTextLayer, generateClassicMeme,
   generateModernCaptionHeader, buildTwoImageCollage, addShapeLayer,
-  applyCanvasAspectRatio, canCropActiveLayer, initCropBox, applyCropBox, resizeDocument
+  applyCanvasAspectRatio, canCropActiveLayer, initCropBox, applyCropBox, resizeDocument,
+  initEmptyStudioWorkspace
 } from './tools-meme.js';
 
 const TOOLS = [
@@ -184,7 +185,15 @@ export function fitDocumentToViewport() {
   needsRender = true;
 }
 
+function syncStartHub() {
+  const hub = document.getElementById('startHubOverlay');
+  if (!hub) return;
+  const isEmpty = store.layers.length === 0;
+  hub.classList.toggle('hidden', !isEmpty);
+}
+
 function updateHeaderUI() {
+  syncStartHub();
   const zoomLbl = document.getElementById('zoomLabel');
   if (zoomLbl) zoomLbl.textContent = `${Math.round(store.viewport.zoom * 100)}%`;
 
@@ -368,17 +377,35 @@ function bindHeaderEvents() {
     e.target.value = '';
   });
 
-  document.getElementById('btnNewBlank').addEventListener('click', () => {
+  const createBlankProject = (bgColor = '#ffffff', layerName = 'Paint Layer') => {
     store.doc.width = 1080;
     store.doc.height = 1080;
     store.doc.fit.mode = 'solid';
-    store.doc.fit.solidColor = '#ffffff';
-    const layer = createLayer({ name: 'Paint Layer', type: 'paint', width: 1080, height: 1080 });
+    store.doc.fit.solidColor = bgColor;
+    store.doc.fit.padding = 0;
+    store.doc.fit.borderRadius = 0;
+    const layer = createLayer({ name: layerName, type: 'paint', width: 1080, height: 1080 });
     store.layers = [layer];
     store.activeLayerId = layer.id;
-    pushHistory('New Blank Canvas');
+    pushHistory('New Project');
     fitDocumentToViewport();
     emit('stateChange');
+  };
+
+  document.getElementById('btnNewBlank').addEventListener('click', () => createBlankProject('#ffffff', 'Paint Layer'));
+
+  document.getElementById('hubOpenImage')?.addEventListener('click', () => inputOpen.click());
+  document.getElementById('hubNewProject')?.addEventListener('click', () => {
+    createBlankProject('#181b20', 'Project Layer');
+    showToast('تم إنشاء بروجيكت جديد');
+  });
+  document.getElementById('hubNewMeme')?.addEventListener('click', () => {
+    createBlankProject('#0f1115', 'Meme Base');
+    selectTool('text', true);
+    addTextLayer({ text: 'اكتب نص الميم هنا' });
+  });
+  document.getElementById('hubPasteImage')?.addEventListener('click', () => {
+    document.getElementById('btnPasteClipboard')?.click();
   });
 
   document.getElementById('btnPasteClipboard').addEventListener('click', async () => {
@@ -1058,9 +1085,14 @@ function bindLayerControls() {
   });
 
   document.getElementById('btnLayerDelete').addEventListener('click', () => {
-    if (store.activeLayerId && !deleteLayer(store.activeLayerId)) {
-      showToast('Cannot delete the last layer');
+    if (!store.activeLayerId) return;
+    if (store.layers.length === 1) {
+      initEmptyStudioWorkspace();
+      emit('stateChange');
+      showToast('تم تفريغ الكانفاس');
+      return;
     }
+    deleteLayer(store.activeLayerId);
   });
 
   document.getElementById('layerBlendSelect').addEventListener('change', (e) => {

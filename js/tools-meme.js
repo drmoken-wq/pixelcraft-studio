@@ -218,7 +218,7 @@ export function applyCanvasAspectRatio(newW, newH) {
   store.doc.height = newH;
 
   // Auto-scale primary image to fit cleanly inside new canvas bounds without distortion
-  const mainImg = store.layers.find((l) => l.type === 'image');
+  const mainImg = store.layers.find((l) => l.type === 'image' && l.width > 0 && l.height > 0);
   if (mainImg) {
     const scale = Math.min(newW / mainImg.width, newH / mainImg.height);
     mainImg.width *= scale;
@@ -378,8 +378,8 @@ export function applyCropBox() {
 }
 
 export function resizeDocument(targetW, targetH) {
-  const sx = targetW / store.doc.width;
-  const sy = targetH / store.doc.height;
+  const sx = targetW / Math.max(1, store.doc.width);
+  const sy = targetH / Math.max(1, store.doc.height);
   store.doc.width = Math.round(targetW);
   store.doc.height = Math.round(targetH);
 
@@ -460,4 +460,19 @@ export function createStarterStudioCanvas() {
   store.layers = [bgLayer];
   store.activeLayerId = bgLayer.id;
   pushHistory('Initial Canvas');
+}
+
+// Empty welcome workspace (no default image on startup)
+export function initEmptyStudioWorkspace() {
+  store.doc.width = 1080;
+  store.doc.height = 1080;
+  store.doc.fit.mode = 'transparent';
+  store.doc.fit.padding = 0;
+  store.doc.fit.borderRadius = 0;
+  store.originalSnapshot = null;
+  store.layers = [];
+  store.activeLayerId = null;
+  store.history.stack = [];
+  store.history.index = -1;
+  pushHistory('Empty Workspace');
 }

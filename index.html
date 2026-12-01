@@ -162,6 +162,47 @@
           Original
         </div>
 
+        <!-- Center Welcome / Start Hub (Shown when no project/image is loaded yet) -->
+        <div id="startHubOverlay" dir="rtl" class="hidden absolute inset-0 flex items-center justify-center p-4 z-20 pointer-events-none">
+          <div class="pointer-events-auto w-full max-w-sm rounded-2xl bg-studio-panel/95 backdrop-blur-md border border-studio-border p-5 shadow-2xl text-right space-y-4">
+            <div class="flex items-center gap-3">
+              <div class="w-11 h-11 rounded-xl bg-gradient-to-br from-studio-accent to-studio-pink flex items-center justify-center shrink-0 shadow-lg">
+                <i data-lucide="sparkles" class="w-5 h-5 text-white"></i>
+              </div>
+              <div>
+                <h2 class="text-sm font-bold text-white">ابدأ مشروع جديد</h2>
+                <p class="text-[11px] text-gray-400">اختار عايز تفتح صورة ولا تعمل بروجيكت فاضي أو ميم</p>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-2 gap-2.5 text-xs">
+              <button id="hubOpenImage" class="p-3 rounded-xl bg-gradient-to-br from-studio-accent/25 to-studio-pink/20 hover:from-studio-accent/35 hover:to-studio-pink/30 border border-studio-accent/60 flex flex-col items-start gap-1.5 transition">
+                <i data-lucide="image-plus" class="w-5 h-5 text-pink-400"></i>
+                <span class="font-bold text-white">فتح صورة</span>
+                <span class="text-[10px] text-gray-300">من الجهاز بدقتها الكاملة</span>
+              </button>
+
+              <button id="hubNewProject" class="p-3 rounded-xl bg-studio-bg hover:bg-studio-hover border border-studio-border flex flex-col items-start gap-1.5 transition">
+                <i data-lucide="file-plus-2" class="w-5 h-5 text-purple-400"></i>
+                <span class="font-bold text-white">بروجيكت جديد</span>
+                <span class="text-[10px] text-gray-400">كانفاس فاضي 1080×1080</span>
+              </button>
+
+              <button id="hubNewMeme" class="p-3 rounded-xl bg-studio-bg hover:bg-studio-hover border border-studio-border flex flex-col items-start gap-1.5 transition">
+                <i data-lucide="type" class="w-5 h-5 text-amber-400"></i>
+                <span class="font-bold text-white">بروجيكت ميم</span>
+                <span class="text-[10px] text-gray-400">كانفاس + نص جاهز للتعديل</span>
+              </button>
+
+              <button id="hubPasteImage" class="p-3 rounded-xl bg-studio-bg hover:bg-studio-hover border border-studio-border flex flex-col items-start gap-1.5 transition">
+                <i data-lucide="clipboard-paste" class="w-5 h-5 text-emerald-400"></i>
+                <span class="font-bold text-white">لصق من الحافظة</span>
+                <span class="text-[10px] text-gray-400">صورة منسوخة (Ctrl+V)</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
         <!-- Drag & Drop Overlay -->
         <div id="dropOverlay" class="hidden pointer-events-none absolute inset-4 rounded-2xl border-2 border-dashed border-studio-pink bg-studio-bg/85 backdrop-blur-sm flex flex-col items-center justify-center gap-2 z-40">
           <i data-lucide="upload-cloud" class="w-12 h-12 text-studio-pink animate-bounce"></i>
