@@ -337,15 +337,54 @@ export function renderViewport(ctx, canvasEl) {
   const docW = store.doc.width;
   const docH = store.doc.height;
 
-  // Before / After Hold-to-Compare Mode
+  // Before / After Hold-to-Compare Mode (Preserves exact zoom, pan & focal point!)
   if (isComparing && store.originalSnapshot) {
     const orig = store.originalSnapshot;
-    const fitScale = Math.min((vw - 40) / orig.width, (vh - 40) / orig.height);
-    const dw = orig.width * fitScale;
-    const dh = orig.height * fitScale;
-    ctx.imageSmoothingEnabled = true;
+    const scaleX = docW / Math.max(1, orig.width);
+    const scaleY = docH / Math.max(1, orig.height);
+    const drawW = orig.width * scaleX * zoom;
+    const drawH = orig.height * scaleY * zoom;
+
+    // Dark studio backdrop + checkerboard
+    ctx.fillStyle = '#0f1115';
+    ctx.fillRect(0, 0, vw, vh);
+
+    const tile = 12;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(originX, originY, scaledW, scaledH);
+    ctx.clip();
+    for (let y = originY; y < originY + scaledH; y += tile) {
+      for (let x = originX; x < originX + scaledW; x += tile) {
+        const even = (Math.floor((x - originX) / tile) + Math.floor((y - originY) / tile)) % 2 === 0;
+        ctx.fillStyle = even ? '#222630' : '#191c24';
+        ctx.fillRect(x, y, tile, tile);
+      }
+    }
+
+    ctx.imageSmoothingEnabled = zoom < 2;
     ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(orig, (vw - dw) / 2, (vh - dh) / 2, dw, dh);
+    ctx.drawImage(orig, originX, originY, drawW, drawH);
+    ctx.restore();
+
+    ctx.strokeStyle = 'rgba(236, 72, 153, 0.55)';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(originX, originY, scaledW, scaledH);
+
+    // Subtle crosshair indicator at last cursor/edit spot so the user never loses their place
+    if (store.viewport.cursorDoc) {
+      const fp = docToScreen(store.viewport.cursorDoc.x, store.viewport.cursorDoc.y, vw, vh);
+      ctx.save();
+      ctx.strokeStyle = '#ec4899';
+      ctx.fillStyle = 'rgba(236, 72, 153, 0.25)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(fp.x, fp.y, 10, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+
     ctx.restore();
     return;
   }
